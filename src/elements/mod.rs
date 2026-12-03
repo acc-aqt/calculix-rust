@@ -5,9 +5,12 @@
 
 mod c3d8;
 mod face;
+mod isoparametric;
+mod tet;
 
 use crate::material::ElasticityMatrix;
 use crate::model::ElementType;
+use tet::Tet;
 
 /// Dense row-major element stiffness of size `3 * nodes`.
 pub struct ElementStiffness {
@@ -35,6 +38,8 @@ pub fn stiffness(
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+        ElementType::C3D4 => tet::stiffness(Tet::Linear, coords, d),
+        ElementType::C3D10 => tet::stiffness(Tet::Quadratic, coords, d),
     }
 }
 
@@ -49,6 +54,8 @@ pub fn pressure_forces(
 ) -> Vec<f64> {
     match kind {
         ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+        ElementType::C3D4 => tet::pressure_forces(Tet::Linear, coords, face, pressure),
+        ElementType::C3D10 => tet::pressure_forces(Tet::Quadratic, coords, face, pressure),
     }
 }
 
@@ -61,6 +68,8 @@ pub fn body_forces(
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
         ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
+        ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force_per_volume),
+        ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force_per_volume),
     }
 }
 
@@ -73,5 +82,7 @@ pub fn strains(
 ) -> std::result::Result<Vec<[f64; 6]>, String> {
     match kind {
         ElementType::C3D8 => c3d8::strains(coords, u),
+        ElementType::C3D4 => tet::strains(Tet::Linear, coords, u),
+        ElementType::C3D10 => tet::strains(Tet::Quadratic, coords, u),
     }
 }
