@@ -126,3 +126,15 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
         values: k,
     })
 }
+
+/// Engineering strains at the integration points, in gauss3d2 order.
+pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
+    integration_points()
+        .into_iter()
+        .map(|point| {
+            let (dn, _) = global_derivatives(coords, point)?;
+            let b = b_matrix(&dn);
+            Ok(b.map(|row| row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()))
+        })
+        .collect()
+}

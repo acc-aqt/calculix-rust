@@ -1,5 +1,6 @@
 //! C3D8 patch test: a distorted 2x2x2 mesh of the unit cube under uniaxial tension must
-//! reproduce the exact linear displacement field (constant strain) of elasticity theory.
+//! reproduce the exact linear displacement field (constant strain) of elasticity theory,
+//! and the exact constant stress and strain at every integration point.
 
 mod common;
 
@@ -89,7 +90,7 @@ fn patch_deck(nu: f64, coords: &HashMap<usize, [f64; 3]>) -> String {
             writeln!(deck, "{},1,{force}", node_id(2, j, k)).unwrap();
         }
     }
-    deck.push_str("*NODE PRINT,NSET=NALL\nU\n*NODE PRINT,NSET=XMIN,TOTALS=ONLY\nRF\n*END STEP\n");
+    deck.push_str("*NODE PRINT,NSET=NALL\nU\n*NODE PRINT,NSET=XMIN,TOTALS=ONLY\nRF\n*EL PRINT,ELSET=EALL\nS,E\n*END STEP\n");
     deck
 }
 
@@ -123,6 +124,34 @@ fn assert_patch_reproduces_uniaxial_field(nu: f64) {
             (got - want).abs() <= 1e-10 * STRESS,
             "reaction total {total:?}"
         );
+    }
+
+    let exact_stress = [STRESS, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let exact_strain = [strain, -nu * strain, -nu * strain, 0.0, 0.0, 0.0];
+    for (kind, exact) in [
+        (
+            "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
+            exact_stress,
+        ),
+        (
+            "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
+            exact_strain,
+        ),
+    ] {
+        let block = dat.block(0, kind, "EALL");
+        assert_eq!(block.rows.len(), 8 * 8, "{kind}");
+        let scale = exact[0];
+        for row in &block.rows {
+            for (got, want) in row.values.iter().zip(exact) {
+                assert!(
+                    (got - want).abs() <= 1e-10 * scale,
+                    "{kind}, element {} point {}: {:?} vs exact {exact:?}",
+                    row.ids[0],
+                    row.ids[1],
+                    row.values
+                );
+            }
+        }
     }
 }
 

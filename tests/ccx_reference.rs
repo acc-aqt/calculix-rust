@@ -26,3 +26,28 @@ fn nested_includes_match_ccx() {
 fn ccx_syntax_conventions_and_whitelisted_keywords_match_ccx() {
     common::assert_deck_matches_ccx("parser_syntax");
 }
+
+#[test]
+fn multistep_cload_and_boundary_persistence_and_op_new_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_op");
+}
+
+#[test]
+fn boundary_op_new_in_first_step_removes_model_data_spcs_like_ccx() {
+    common::assert_deck_matches_ccx("multistep_op_new_first_step");
+}
+
+#[test]
+fn amplitude_scaled_loads_and_prescribed_displacements_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_amplitude");
+}
+
+#[test]
+fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8_el_print_order");
+}
+
+#[test]
+fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
+    common::assert_deck_matches_ccx("multistep_print_persistence");
+}

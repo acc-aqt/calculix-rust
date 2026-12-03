@@ -63,6 +63,43 @@ fn unsupported_element_type_names_type_and_line() {
     assert_fails_with(&common::run_deck("elem", &deck), &["S4", "line 10"]);
 }
 
+const FIXED_BOTTOM: &str = "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";
+
+#[test]
+fn undefined_amplitude_is_an_input_error() {
+    let deck =
+        format!("{MESH}{FIXED_BOTTOM}*STEP\n*STATIC\n*CLOAD,AMPLITUDE=NOPE\n7,3,1.\n*END STEP\n");
+    assert_fails_with(&common::run_deck("noamp", &deck), &["NOPE", "line 23"]);
+}
+
+#[test]
+fn repeated_load_with_another_amplitude_in_one_step_is_an_input_error() {
+    let deck = format!(
+        "{MESH}*AMPLITUDE,NAME=A\n0.,0.,1.,1.\n{FIXED_BOTTOM}*STEP\n*STATIC\n\
+         *CLOAD,AMPLITUDE=A\n7,3,1.\n*CLOAD\n7,3,1.\n*END STEP\n"
+    );
+    assert_fails_with(
+        &common::run_deck("twoamp", &deck),
+        &["amplitude", "line 27"],
+    );
+}
+
+#[test]
+fn unsupported_el_print_output_names_label_and_line() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,PEEQ\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("peeq", &deck), &["PEEQ", "line 24"]);
+}
+
+#[test]
+fn el_print_of_undefined_element_set_fails() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=NOPE\nS\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("noset", &deck), &["NOPE", "line 23"]);
+}
+
 #[test]
 fn missing_input_file_fails() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,6 @@
 //! Typed model and step data produced by the input reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 pub type NodeId = usize;
 pub type ElementId = usize;
@@ -87,14 +87,35 @@ pub struct NodePrint {
     pub totals: Totals,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementOutput {
+    Stress,
+    Strain,
+}
+
+#[derive(Debug, Clone)]
+pub struct ElementPrint {
+    pub set: String,
+    pub output: ElementOutput,
+}
+
+/// `.dat` print requests; ccx keeps node and element requests in one list (prlab) and
+/// writes them in that order.
+#[derive(Debug, Clone)]
+pub enum PrintRequest {
+    Node(NodePrint),
+    Element(ElementPrint),
+}
+
 #[derive(Debug, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
-    /// Zero-valued SPCs.
-    pub fixed_dofs: BTreeSet<(NodeId, Dof)>,
+    /// SPCs active in the step with their end-of-step values (amplitudes applied).
+    pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
+    /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
-    pub node_prints: Vec<NodePrint>,
+    pub prints: Vec<PrintRequest>,
 }
 
 #[derive(Debug)]

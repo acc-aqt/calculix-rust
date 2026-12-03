@@ -1,8 +1,8 @@
-//! Linear static step: DOF numbering, assembly, solve, reaction forces.
+//! Linear static step: DOF numbering, assembly, solve, reaction forces, stress recovery.
 
 use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
-use crate::material;
+use crate::material::{self, ElasticityMatrix};
 use crate::model::{Element, Model, Step};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 
@@ -11,6 +11,16 @@ pub struct StepResult {
     pub displacements: Vec<[f64; 3]>,
     /// Assembled element internal forces K·u at every node (ccx `fn`), global axes.
     pub forces: Vec<[f64; 3]>,
+    /// Per element (in `Model::elements` order), per integration point in ccx order.
+    pub integration_points: Vec<Vec<IntegrationPointResult>>,
+}
+
+/// Components xx, yy, zz, xy, xz, yz, global axes.
+#[derive(Debug, Clone, Copy)]
+pub struct IntegrationPointResult {
+    pub stress: [f64; 6],
+    /// Tensor shear components (ccx `eei`), not engineering shear.
+    pub strain: [f64; 6],
 }
 
 /// Equation number per (node id, direction); `None` for constrained or inactive DOFs.
@@ -36,7 +46,10 @@ impl DofMap {
             .filter(|(node, _)| active[*node])
         {
             for (direction, slot) in slots.iter_mut().enumerate() {
-                if !step.fixed_dofs.contains(&(node, direction + 1)) {
+                if !step
+                    .prescribed_displacements
+                    .contains_key(&(node, direction + 1))
+                {
                     *slot = Some(count);
                     count += 1;
                 }
@@ -60,25 +73,29 @@ pub fn solve_static_step(
     solver: &dyn LinearSolver,
 ) -> Result<StepResult> {
     let dofs = DofMap::new(model, step);
+    let prescribed = prescribed_field(model, step);
     let mut matrix = SymmetricMatrix {
         size: dofs.count,
         upper: Vec::new(),
     };
+    // Prescribed displacements enter as rhs -= K_fp · u_p.
+    let mut rhs = vec![0.0; dofs.count];
     for element in &model.elements {
         let k = element_stiffness(model, element)?;
         let eqs = dofs.element_equations(element);
+        let u_p: Vec<f64> = element.nodes.iter().flat_map(|&n| prescribed[n]).collect();
         for (r, row_eq) in eqs.iter().enumerate() {
+            let Some(i) = row_eq else { continue };
             for (c, col_eq) in eqs.iter().enumerate() {
-                if let (Some(i), Some(j)) = (row_eq, col_eq)
-                    && i <= j
-                {
-                    matrix.upper.push((*i, *j, k.get(r, c)));
+                match col_eq {
+                    Some(j) if i <= j => matrix.upper.push((*i, *j, k.get(r, c))),
+                    Some(_) => {}
+                    None => rhs[*i] -= k.get(r, c) * u_p[c],
                 }
             }
         }
     }
 
-    let mut rhs = vec![0.0; dofs.count];
     for (&(node, dof), &value) in &step.concentrated_loads {
         // Loads on constrained or element-less DOFs have no effect, as in ccx.
         if let Some(eq) = dofs.equations[node][dof - 1] {
@@ -98,37 +115,90 @@ pub fn solve_static_step(
     let displacements: Vec<[f64; 3]> = dofs
         .equations
         .iter()
-        .map(|slots| slots.map(|eq| eq.map_or(0.0, |eq| solution[eq])))
+        .zip(&prescribed)
+        .map(|(slots, u_p)| std::array::from_fn(|d| slots[d].map_or(u_p[d], |eq| solution[eq])))
         .collect();
     let forces = internal_forces(model, &displacements)?;
+    let integration_points = model
+        .elements
+        .iter()
+        .map(|element| integration_point_results(model, element, &displacements))
+        .collect::<Result<_>>()?;
     Ok(StepResult {
         displacements,
         forces,
+        integration_points,
     })
 }
 
-fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
-    let coords: Vec<[f64; 3]> = element
+/// Prescribed displacement values per node id (zero where nothing is prescribed).
+fn prescribed_field(model: &Model, step: &Step) -> Vec<[f64; 3]> {
+    let mut field = vec![[0.0; 3]; model.nodes.len()];
+    for (&(node, dof), &value) in &step.prescribed_displacements {
+        field[node][dof - 1] = value;
+    }
+    field
+}
+
+fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
+    element
         .nodes
         .iter()
         .map(|&n| model.node(n).expect("validated node"))
-        .collect();
+        .collect()
+}
+
+fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
     let material = &model.materials[element.material.expect("validated section")];
-    let d = material::isotropic(material.elastic.expect("validated elastic"));
-    elements::stiffness(element.kind, &coords, &d)
-        .map_err(|e| Error::Model(format!("element {}: {e}", element.id)))
+    material::isotropic(material.elastic.expect("validated elastic"))
+}
+
+fn element_error(element: &Element, message: String) -> Error {
+    Error::Model(format!("element {}: {message}", element.id))
+}
+
+fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
+    let d = element_elasticity(model, element);
+    elements::stiffness(element.kind, &element_coords(model, element), &d)
+        .map_err(|e| element_error(element, e))
+}
+
+fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f64> {
+    element
+        .nodes
+        .iter()
+        .flat_map(|&n| displacements[n])
+        .collect()
+}
+
+/// ccx resultsmech.f/linel.f: stress = D * engineering strain; printed strain uses tensor shear.
+fn integration_point_results(
+    model: &Model,
+    element: &Element,
+    displacements: &[[f64; 3]],
+) -> Result<Vec<IntegrationPointResult>> {
+    let d = element_elasticity(model, element);
+    let u = element_displacements(element, displacements);
+    let strains = elements::strains(element.kind, &element_coords(model, element), &u)
+        .map_err(|e| element_error(element, e))?;
+    Ok(strains
+        .into_iter()
+        .map(|engineering| {
+            let stress = d.map(|row| row.iter().zip(&engineering).map(|(a, b)| a * b).sum());
+            let mut strain = engineering;
+            for shear in &mut strain[3..] {
+                *shear /= 2.0;
+            }
+            IntegrationPointResult { stress, strain }
+        })
+        .collect())
 }
 
 fn internal_forces(model: &Model, displacements: &[[f64; 3]]) -> Result<Vec<[f64; 3]>> {
     let mut forces = vec![[0.0; 3]; displacements.len()];
     for element in &model.elements {
         let k = element_stiffness(model, element)?;
-        let u: Vec<f64> = element
-            .nodes
-            .iter()
-            .flat_map(|&n| displacements[n])
-            .collect();
-        let f = k.times(&u);
+        let f = k.times(&element_displacements(element, displacements));
         for (a, &node) in element.nodes.iter().enumerate() {
             for direction in 0..3 {
                 forces[node][direction] += f[3 * a + direction];
