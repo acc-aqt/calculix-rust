@@ -275,6 +275,13 @@ fn frd_element(kind: ElementType) -> (u8, &'static [usize]) {
         ElementType::C3D8 | ElementType::C3D8R => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
         ElementType::C3D4 => (3, &[0, 1, 2, 3]),
         ElementType::C3D10 => (6, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        // frd.c: the second line lists the z-direction midsides 17-20 before 13-16.
+        ElementType::C3D20 | ElementType::C3D20R => (
+            4,
+            &[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19, 12, 13, 14, 15,
+            ],
+        ),
     }
 }
 

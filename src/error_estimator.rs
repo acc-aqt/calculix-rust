@@ -39,6 +39,7 @@ fn vertex_count(kind: ElementType) -> usize {
     match kind {
         ElementType::C3D8 | ElementType::C3D8R => 8,
         ElementType::C3D4 | ElementType::C3D10 => 4,
+        ElementType::C3D20 | ElementType::C3D20R => 8,
     }
 }
 
@@ -56,6 +57,20 @@ fn error_percent(kind: ElementType, spread: f64) -> f64 {
         ElementType::C3D8R => 0.0,
         ElementType::C3D10 => 30.0 * spread,
         ElementType::C3D4 => 0.0,
+        ElementType::C3D20 => {
+            if spread <= 0.26 {
+                5.115 * spread
+            } else {
+                27.792 * spread - 5.895
+            }
+        }
+        ElementType::C3D20R => {
+            if spread <= 0.18 {
+                20.278 * spread
+            } else {
+                74.318 * spread - 9.727
+            }
+        }
     }
 }
 

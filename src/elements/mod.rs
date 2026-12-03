@@ -3,11 +3,14 @@
 //! integration points in ccx order, the extrapolation of integration-point values to the
 //! nodes, and the consistent nodal forces of a face pressure and of a body force.
 
+mod c3d20;
 mod c3d8;
 mod c3d8r;
 mod face;
 mod isoparametric;
 mod tet;
+
+use c3d20::Integration;
 
 use crate::material::ElasticityMatrix;
 use crate::model::ElementType;
@@ -44,6 +47,8 @@ pub fn stiffness(
         ElementType::C3D8R => c3d8r::stiffness(coords, d, hourglass_modulus),
         ElementType::C3D4 => tet::stiffness(Tet::Linear, coords, d),
         ElementType::C3D10 => tet::stiffness(Tet::Quadratic, coords, d),
+        ElementType::C3D20 => c3d20::stiffness(Integration::Full, coords, d),
+        ElementType::C3D20R => c3d20::stiffness(Integration::Reduced, coords, d),
     }
 }
 
@@ -61,6 +66,8 @@ pub fn pressure_forces(
         ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
         ElementType::C3D4 => tet::pressure_forces(Tet::Linear, coords, face, pressure),
         ElementType::C3D10 => tet::pressure_forces(Tet::Quadratic, coords, face, pressure),
+        ElementType::C3D20 => c3d20::pressure_forces(Integration::Full, coords, face, pressure),
+        ElementType::C3D20R => c3d20::pressure_forces(Integration::Reduced, coords, face, pressure),
     }
 }
 
@@ -76,6 +83,8 @@ pub fn body_forces(
         ElementType::C3D8R => c3d8r::body_forces(coords, force_per_volume),
         ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force_per_volume),
         ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force_per_volume),
+        ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force_per_volume),
+        ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force_per_volume),
     }
 }
 
@@ -91,6 +100,8 @@ pub fn strains(
         ElementType::C3D8R => c3d8r::strains(coords, u),
         ElementType::C3D4 => tet::strains(Tet::Linear, coords, u),
         ElementType::C3D10 => tet::strains(Tet::Quadratic, coords, u),
+        ElementType::C3D20 => c3d20::strains(Integration::Full, coords, u),
+        ElementType::C3D20R => c3d20::strains(Integration::Reduced, coords, u),
     }
 }
 
@@ -102,6 +113,8 @@ pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f
         ElementType::C3D8R => vec![at_points[0]; 8],
         ElementType::C3D4 => tet::extrapolate(Tet::Linear, at_points),
         ElementType::C3D10 => tet::extrapolate(Tet::Quadratic, at_points),
+        ElementType::C3D20 => c3d20::extrapolate(Integration::Full, at_points),
+        ElementType::C3D20R => c3d20::extrapolate(Integration::Reduced, at_points),
     }
 }
 
@@ -112,5 +125,6 @@ pub fn midside_edges(kind: ElementType) -> &'static [[usize; 2]] {
         ElementType::C3D8 | ElementType::C3D8R => &[],
         ElementType::C3D4 => tet::midside_edges(Tet::Linear),
         ElementType::C3D10 => tet::midside_edges(Tet::Quadratic),
+        ElementType::C3D20 | ElementType::C3D20R => &c3d20::MIDSIDE_EDGES,
     }
 }

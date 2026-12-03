@@ -132,6 +132,56 @@ fn add_face_point(
     }
 }
 
+/// ccx gauss2d3: 3x3 Gauss, xi fastest; weights are products of 5/9, 8/9, 5/9.
+pub const QUAD_GAUSS_3X3: [FacePoint; 9] = {
+    const G: f64 = 0.774_596_669_241_483_4;
+    const COORDS: [f64; 3] = [-G, 0.0, G];
+    const WEIGHTS: [f64; 3] = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
+    let mut points = [([0.0; 2], 0.0); 9];
+    let mut index = 0;
+    while index < 9 {
+        let (i, j) = (index % 3, index / 3);
+        points[index] = ([COORDS[i], COORDS[j]], WEIGHTS[i] * WEIGHTS[j]);
+        index += 1;
+    }
+    points
+};
+
+/// Nodal forces on an 8-node serendipity quad face (shape8q.f: corners 1-4, then midsides
+/// 5(1-2) 6(2-3) 7(3-4) 8(4-1)).
+pub fn quad8_pressure(nodes: &[[f64; 3]; 8], pressure: f64, points: &[FacePoint]) -> [[f64; 3]; 8] {
+    let mut forces = [[0.0; 3]; 8];
+    for &([xi, eta], weight) in points {
+        let (shape, derivatives) = quad8_shape(xi, eta);
+        add_face_point(&mut forces, nodes, &shape, &derivatives, pressure, weight);
+    }
+    forces
+}
+
+/// Serendipity shape functions and their (xi, eta) derivatives.
+fn quad8_shape(xi: f64, eta: f64) -> ([f64; 8], [[f64; 2]; 8]) {
+    let mut shape = [0.0; 8];
+    let mut derivatives = [[0.0; 2]; 8];
+    for (a, [a_xi, a_eta]) in QUAD4_CORNERS.into_iter().enumerate() {
+        let (p, q) = (1.0 + a_xi * xi, 1.0 + a_eta * eta);
+        let r = a_xi * xi + a_eta * eta - 1.0;
+        shape[a] = p * q * r / 4.0;
+        derivatives[a] = [a_xi * q * (r + p) / 4.0, a_eta * p * (r + q) / 4.0];
+    }
+    // Midsides 5 and 7 lie on eta = -1 / +1, 6 and 8 on xi = +1 / -1.
+    for (a, a_eta) in [(4, -1.0), (6, 1.0)] {
+        let q = 1.0 + a_eta * eta;
+        shape[a] = (1.0 - xi * xi) * q / 2.0;
+        derivatives[a] = [-xi * q, a_eta * (1.0 - xi * xi) / 2.0];
+    }
+    for (a, a_xi) in [(5, 1.0), (7, -1.0)] {
+        let p = 1.0 + a_xi * xi;
+        shape[a] = p * (1.0 - eta * eta) / 2.0;
+        derivatives[a] = [a_xi * (1.0 - eta * eta) / 2.0, -eta * p];
+    }
+    (shape, derivatives)
+}
+
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
