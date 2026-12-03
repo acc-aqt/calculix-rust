@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::model::{Dof, NodeId};
+use crate::model::{Dof, ElementId, NodeId};
 
 /// `*AMPLITUDE`: piecewise linear in time, constant beyond the first and last points.
 #[derive(Debug, Clone)]
@@ -157,6 +157,10 @@ fn scaled(entry: &Entry, amplitudes: &Amplitudes, step_time: f64, total_time: f6
 pub struct LoadDatabase {
     pub boundaries: LoadTable<(NodeId, Dof)>,
     pub concentrated_loads: LoadTable<(NodeId, Dof)>,
+    /// `*DLOAD Pn` per (element, 1-based face).
+    pub pressures: LoadTable<(ElementId, usize)>,
+    /// `*DLOAD GRAV` magnitude per body-load slot (see `BodyLoadSlots`).
+    pub gravity: LoadTable<usize>,
 }
 
 impl Default for LoadDatabase {
@@ -164,6 +168,8 @@ impl Default for LoadDatabase {
         LoadDatabase {
             boundaries: LoadTable::new(Repeat::Replace),
             concentrated_loads: LoadTable::new(Repeat::AddWithinStep),
+            pressures: LoadTable::new(Repeat::AddWithinStep),
+            gravity: LoadTable::new(Repeat::AddWithinStep),
         }
     }
 }
@@ -172,6 +178,8 @@ impl LoadDatabase {
     pub fn begin_step(&mut self) {
         self.boundaries.begin_step();
         self.concentrated_loads.begin_step();
+        self.pressures.begin_step();
+        self.gravity.begin_step();
     }
 
     pub fn freeze_step_amplitudes(&mut self, amplitudes: &Amplitudes, step_time: f64) {
@@ -179,5 +187,72 @@ impl LoadDatabase {
             .freeze_step_amplitudes(amplitudes, step_time);
         self.concentrated_loads
             .freeze_step_amplitudes(amplitudes, step_time);
+        self.pressures.freeze_step_amplitudes(amplitudes, step_time);
+        self.gravity.freeze_step_amplitudes(amplitudes, step_time);
+    }
+}
+
+/// A gravity load is identified, as in ccx bodyadd.f, by its target as written (element set
+/// name or element number) and its unit direction: a repeat with the same target and
+/// direction adds to (or, in a later step, replaces) the magnitude; another direction is a
+/// separate load.
+#[derive(Debug, Default)]
+pub struct BodyLoadSlots {
+    slots: Vec<BodyLoadSlot>,
+}
+
+#[derive(Debug)]
+struct BodyLoadSlot {
+    target: String,
+    direction: [f64; 3],
+    elements: Vec<ElementId>,
+}
+
+impl BodyLoadSlots {
+    /// Index of the slot for this target and unit direction, created if new.
+    pub fn slot(
+        &mut self,
+        target: &str,
+        direction: [f64; 3],
+        mut elements: Vec<ElementId>,
+    ) -> usize {
+        // ccx tests set membership per element, so a duplicate set entry counts once.
+        elements.sort_unstable();
+        elements.dedup();
+        let same_direction = |d: [f64; 3]| {
+            let dot: f64 = d.iter().zip(direction).map(|(a, b)| a * b).sum();
+            (dot - 1.0).abs() <= 1e-10
+        };
+        if let Some(index) = self
+            .slots
+            .iter()
+            .position(|s| s.target == target && same_direction(s.direction))
+        {
+            return index;
+        }
+        self.slots.push(BodyLoadSlot {
+            target: target.to_string(),
+            direction,
+            elements,
+        });
+        self.slots.len() - 1
+    }
+
+    /// Acceleration vector per element from the magnitude of each slot.
+    pub fn accelerations(
+        &self,
+        magnitudes: &BTreeMap<usize, f64>,
+    ) -> BTreeMap<ElementId, [f64; 3]> {
+        let mut result = BTreeMap::new();
+        for (&index, &magnitude) in magnitudes {
+            let slot = &self.slots[index];
+            for &id in &slot.elements {
+                let total: &mut [f64; 3] = result.entry(id).or_insert([0.0; 3]);
+                for (t, d) in total.iter_mut().zip(slot.direction) {
+                    *t += magnitude * d;
+                }
+            }
+        }
+        result
     }
 }

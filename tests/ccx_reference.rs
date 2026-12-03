@@ -13,6 +13,41 @@ fn c3d8_cantilever_matches_ccx() {
 }
 
 #[test]
+fn node_and_element_sets_with_generate_and_set_references_match_ccx() {
+    common::assert_deck_matches_ccx("parser_sets");
+}
+
+#[test]
+fn nested_includes_match_ccx() {
+    common::assert_deck_matches_ccx("parser_include");
+}
+
+#[test]
+fn ccx_syntax_conventions_and_whitelisted_keywords_match_ccx() {
+    common::assert_deck_matches_ccx("parser_syntax");
+}
+
+#[test]
+fn c3d8_pressure_by_element_and_element_set_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_pressure_elements");
+}
+
+#[test]
+fn c3d8_pressure_by_surface_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_pressure_surface");
+}
+
+#[test]
+fn c3d8_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_gravity");
+}
+
+#[test]
+fn dload_pressure_and_gravity_across_steps_with_op_new_and_amplitude_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_dload_multistep");
+}
+
+#[test]
 fn multistep_cload_and_boundary_persistence_and_op_new_match_ccx() {
     common::assert_deck_matches_ccx("multistep_op");
 }
@@ -28,6 +63,16 @@ fn amplitude_scaled_loads_and_prescribed_displacements_match_ccx() {
 }
 
 #[test]
+fn blocks_tied_by_equations_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_equation_tie");
+}
+
+#[test]
+fn face_coupled_to_reference_node_by_equations_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_equation_coupling");
+}
+
+#[test]
 fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
     common::assert_deck_matches_ccx("c3d8_el_print_order");
 }
@@ -35,6 +80,11 @@ fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
 #[test]
 fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
     common::assert_deck_matches_ccx("multistep_print_persistence");
+}
+
+#[test]
+fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_equation_prescribed");
 }
 
 #[test]

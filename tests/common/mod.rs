@@ -56,8 +56,22 @@ pub fn repo_path(relative: &str) -> PathBuf {
 
 /// Writes `deck` as `<job>.inp` into a fresh temp dir and runs `ccx-rs -i <job>` there.
 pub fn run_deck(job: &str, deck: &str) -> JobRun {
+    run_deck_with_files(job, deck, &[])
+}
+
+/// Like `run_deck`, plus extra files (e.g. for `*INCLUDE`) at paths relative to the job dir.
+pub fn run_deck_with_files(job: &str, deck: &str, files: &[(&str, &str)]) -> JobRun {
     let dir = tempfile::tempdir().expect("create temp dir");
     std::fs::write(dir.path().join(format!("{job}.inp")), deck).expect("write deck");
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("create include dir");
+        std::fs::write(path, text).expect("write include file");
+    }
+    run_in(dir, job)
+}
+
+fn run_in(dir: tempfile::TempDir, job: &str) -> JobRun {
     let output = Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
         .args(["-i", job])
         .current_dir(dir.path())
@@ -72,15 +86,39 @@ pub fn run_deck(job: &str, deck: &str) -> JobRun {
     }
 }
 
+/// Runs `tests/decks/<name>.inp` (plus the include directory `tests/decks/<name>/`, if any)
+/// in a temp dir.
+pub fn run_stored_deck(name: &str) -> JobRun {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let deck = repo_path(&format!("tests/decks/{name}.inp"));
+    std::fs::copy(&deck, dir.path().join(format!("{name}.inp"))).expect("copy deck");
+    let support = repo_path(&format!("tests/decks/{name}"));
+    if support.is_dir() {
+        copy_dir(&support, &dir.path().join(name));
+    }
+    run_in(dir, name)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create dir");
+    for entry in std::fs::read_dir(from).expect("read dir") {
+        let path = entry.expect("dir entry").path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).expect("copy file");
+        }
+    }
+}
+
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
 /// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
 pub fn assert_deck_matches_ccx(name: &str) {
-    let deck =
-        std::fs::read_to_string(repo_path(&format!("tests/decks/{name}.inp"))).expect("read deck");
     let reference_text = std::fs::read_to_string(repo_path(&format!("tests/reference/{name}.dat")))
         .expect("read reference .dat (regenerate with scripts/regenerate_references.py)");
     let reference = dat::parse(&reference_text).expect("reference .dat is malformed");
-    let run = run_deck(name, &deck);
+    let run = run_stored_deck(name);
     assert!(
         run.succeeded(),
         "ccx-rs failed ({:?}):\n{}",

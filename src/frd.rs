@@ -18,7 +18,7 @@ pub struct FrdWriter {
 }
 
 impl FrdWriter {
-    pub fn new(model: &Model) -> Self {
+    pub fn new(model: &Model, heading: &[String]) -> Self {
         let mut used = vec![false; model.nodes.len()];
         for element in &model.elements {
             for &node in &element.nodes {
@@ -31,7 +31,7 @@ impl FrdWriter {
             used_nodes,
             blocks: 0,
         };
-        writer.write_header(model);
+        writer.write_header(model, heading);
         writer.write_nodes(model);
         writer.write_elements(model);
         writer
@@ -79,10 +79,14 @@ impl FrdWriter {
         self.out
     }
 
-    fn write_header(&mut self, model: &Model) {
+    /// `1C`, one `1U` line per `*HEADING` line, the `1U` metadata and `1UMAT` lines.
+    fn write_header(&mut self, model: &Model, heading: &[String]) {
         let (date, clock) = date_and_time();
         let out = &mut self.out;
         writeln!(out, "    1C").unwrap();
+        for line in heading {
+            writeln!(out, "    1U{line:<66}").unwrap();
+        }
         let user_line =
             |key: &str, value: &str| format!("    1U{:<66}", format!("{key:<18}{value}"));
         writeln!(out, "{}", user_line("USER", "")).unwrap();

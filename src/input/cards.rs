@@ -1,15 +1,30 @@
-//! Splits a deck into keyword cards following ccx's line conventions (readinput.c,
-//! splitline.f): blanks are stripped everywhere, `**` lines and empty lines are skipped,
-//! text is uppercased, fields are comma separated.
+//! Reads a deck into keyword cards following ccx's line conventions (readinput.c,
+//! splitline.f): `*INCLUDE` files are spliced in place, blanks are stripped everywhere,
+//! `**` lines and empty lines are skipped, text is uppercased (except file names), fields are
+//! comma separated (at most 16 per line). There is no general continuation-line mechanism.
+
+use std::rc::Rc;
 
 use crate::error::{Error, Result};
+
+/// ccx allows 9 nested levels of `*INCLUDE`.
+const MAX_INCLUDE_DEPTH: usize = 9;
+/// splitline.f: at most 16 fields per line.
+const MAX_FIELDS: usize = 16;
+/// headings.f keeps 66 characters of each heading line.
+const HEADING_WIDTH: usize = 66;
+/// Parameters whose value keeps its case (readinput.c); OUTPUT= is uppercased here.
+const CASE_PRESERVING_PARAMS: [&str; 5] =
+    ["INPUT", "FILE", "FILENAME", "MASSFILE", "STIFFNESSFILE"];
 
 #[derive(Debug, Clone)]
 pub struct Card {
     /// Keyword without blanks, uppercase, e.g. `*NODEPRINT`.
     pub keyword: String,
     pub params: Vec<Param>,
+    /// For `*HEADING`, each data line has one field: the raw line (case and blanks kept).
     pub data: Vec<DataLine>,
+    pub file: Rc<str>,
     pub line: usize,
     /// The stripped keyword line, for error messages.
     pub text: String,
@@ -23,14 +38,40 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub struct DataLine {
+    pub file: Rc<str>,
     pub line: usize,
     pub fields: Vec<String>,
 }
 
-pub fn split_cards(text: &str) -> Result<Vec<Card>> {
-    let mut cards: Vec<Card> = Vec::new();
+/// A non-empty, non-comment physical line of the deck or of an included file.
+struct SourceLine {
+    file: Rc<str>,
+    line: usize,
+    raw: String,
+    /// Blanks, tabs and CR removed; case kept.
+    stripped: String,
+}
+
+impl SourceLine {
+    fn error(&self, message: impl Into<String>) -> Error {
+        Error::input(&self.file, self.line, &self.stripped, message)
+    }
+}
+
+/// Reads `path` (relative to the working directory, like every include) into cards.
+pub fn read_cards(path: &str) -> Result<Vec<Card>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Error::Io(format!("cannot open input file {path}: {e}")))?;
+    let mut lines = Vec::new();
+    read_lines(path, &text, 0, &mut lines)?;
+    split_cards(lines)
+}
+
+/// Collects the lines of one file, splicing `*INCLUDE` files in place: the include line does
+/// not end the current card, so an included file may hold data lines only.
+fn read_lines(path: &str, text: &str, depth: usize, out: &mut Vec<SourceLine>) -> Result<()> {
+    let file: Rc<str> = Rc::from(path);
     for (index, raw) in text.lines().enumerate() {
-        let line = index + 1;
         let stripped: String = raw
             .chars()
             .filter(|c| !matches!(c, ' ' | '\t' | '\r'))
@@ -38,37 +79,118 @@ pub fn split_cards(text: &str) -> Result<Vec<Card>> {
         if stripped.is_empty() || stripped.starts_with("**") {
             continue;
         }
-        let stripped = stripped.to_uppercase();
-        let fields: Vec<String> = split_fields(&stripped);
-        if stripped.starts_with('*') {
-            let params = fields[1..]
-                .iter()
-                .map(|f| match f.split_once('=') {
-                    Some((name, value)) => Param {
-                        name: name.to_string(),
-                        value: Some(value.to_string()),
-                    },
-                    None => Param {
-                        name: f.clone(),
-                        value: None,
-                    },
-                })
-                .collect();
-            cards.push(Card {
-                keyword: fields[0].clone(),
-                params,
-                data: Vec::new(),
-                line,
-                text: stripped,
-            });
-        } else {
-            let card = cards.last_mut().ok_or_else(|| {
-                Error::input(line, &stripped, "data line before the first keyword")
-            })?;
-            card.data.push(DataLine { line, fields });
+        let line = SourceLine {
+            file: Rc::clone(&file),
+            line: index + 1,
+            raw: raw.trim_end_matches('\r').to_string(),
+            stripped,
+        };
+        let keyword = split_fields(&line.stripped)[0].to_uppercase();
+        if keyword != "*INCLUDE" {
+            out.push(line);
+            continue;
         }
+        if depth + 1 > MAX_INCLUDE_DEPTH {
+            return Err(line.error(format!(
+                "more than {MAX_INCLUDE_DEPTH} nested *INCLUDE levels"
+            )));
+        }
+        let name = include_file_name(&line)?;
+        let included = std::fs::read_to_string(&name)
+            .map_err(|e| line.error(format!("cannot open include file {name}: {e}")))?;
+        read_lines(&name, &included, depth + 1, out)?;
+    }
+    Ok(())
+}
+
+fn include_file_name(line: &SourceLine) -> Result<String> {
+    let card = keyword_card(line)?;
+    card.check_params(&["INPUT"])?;
+    let name = card.required_param("INPUT")?;
+    Ok(name.trim_matches('"').to_string())
+}
+
+fn split_cards(lines: Vec<SourceLine>) -> Result<Vec<Card>> {
+    let mut cards: Vec<Card> = Vec::new();
+    for line in lines {
+        if is_keyword_line(&line.stripped) {
+            cards.push(keyword_card(&line)?);
+            continue;
+        }
+        let card = cards
+            .last_mut()
+            .ok_or_else(|| line.error("data line before the first keyword"))?;
+        let fields = if card.keyword == "*HEADING" {
+            vec![line.raw.chars().take(HEADING_WIDTH).collect()]
+        } else {
+            checked_fields(&line)?
+                .iter()
+                .map(|f| f.to_uppercase())
+                .collect()
+        };
+        card.data.push(DataLine {
+            file: line.file,
+            line: line.line,
+            fields,
+        });
     }
     Ok(cards)
+}
+
+/// getnewline.f: a line starting with `*` but not `**`.
+fn is_keyword_line(stripped: &str) -> bool {
+    stripped.starts_with('*') && !stripped.starts_with("**")
+}
+
+fn keyword_card(line: &SourceLine) -> Result<Card> {
+    let fields = checked_fields(line)?;
+    let params: Vec<Param> = fields[1..]
+        .iter()
+        .filter(|f| !f.is_empty())
+        .map(|f| match f.split_once('=') {
+            Some((name, value)) => {
+                let name = name.to_uppercase();
+                let value = if CASE_PRESERVING_PARAMS.contains(&name.as_str()) {
+                    value.to_string()
+                } else {
+                    value.to_uppercase()
+                };
+                Param {
+                    name,
+                    value: Some(value),
+                }
+            }
+            None => Param {
+                name: f.to_uppercase(),
+                value: None,
+            },
+        })
+        .collect();
+    let text = std::iter::once(fields[0].to_uppercase())
+        .chain(params.iter().map(|p| match &p.value {
+            Some(value) => format!("{}={value}", p.name),
+            None => p.name.clone(),
+        }))
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(Card {
+        keyword: fields[0].to_uppercase(),
+        params,
+        data: Vec::new(),
+        file: Rc::clone(&line.file),
+        line: line.line,
+        text,
+    })
+}
+
+fn checked_fields(line: &SourceLine) -> Result<Vec<String>> {
+    let fields = split_fields(&line.stripped);
+    if fields.len() > MAX_FIELDS {
+        return Err(line.error(format!(
+            "more than {MAX_FIELDS} fields on one line (ccx has no continuation lines here)"
+        )));
+    }
+    Ok(fields)
 }
 
 /// A trailing comma does not create an empty field; inner empty fields are kept.
@@ -82,7 +204,7 @@ fn split_fields(line: &str) -> Vec<String> {
 
 impl Card {
     pub fn error(&self, message: impl Into<String>) -> Error {
-        Error::input(self.line, &self.text, message)
+        Error::input(&self.file, self.line, &self.text, message)
     }
 
     /// Fails on any parameter not in `allowed`.
@@ -115,11 +237,7 @@ impl Card {
 
     pub fn expect_no_data(&self) -> Result<()> {
         match self.data.first() {
-            Some(d) => Err(Error::input(
-                d.line,
-                &d.fields.join(","),
-                format!("unexpected data line for {}", self.keyword),
-            )),
+            Some(d) => Err(d.error(format!("unexpected data line for {}", self.keyword))),
             None => Ok(()),
         }
     }
@@ -127,7 +245,7 @@ impl Card {
 
 impl DataLine {
     pub fn error(&self, message: impl Into<String>) -> Error {
-        Error::input(self.line, &self.fields.join(","), message)
+        Error::input(&self.file, self.line, &self.fields.join(","), message)
     }
 
     pub fn field(&self, index: usize) -> &str {

@@ -2,6 +2,7 @@
 //! Usage: `ccx-rs -i job` reads `job.inp` and writes `job.dat` and `job.frd`.
 
 mod analysis;
+mod constraints;
 mod dat;
 mod elements;
 mod error;
@@ -33,12 +34,10 @@ fn main() -> ExitCode {
 fn run(args: Vec<String>) -> Result<()> {
     let job = job_name(&args)?;
     let input_path = format!("{job}.inp");
-    let text = std::fs::read_to_string(&input_path)
-        .map_err(|e| Error::Io(format!("cannot open input file {input_path}: {e}")))?;
-    let deck = input::read_deck(&text)?;
+    let deck = input::read_deck(&input_path)?;
 
     let mut dat = String::new();
-    let mut frd = frd::FrdWriter::new(&deck.model);
+    let mut frd = frd::FrdWriter::new(&deck.model, &deck.heading);
     let mut total_time = 0.0;
     for (index, step) in deck.steps.iter().enumerate() {
         println!(" STEP {:>12}\n\n Static analysis was selected\n", index + 1);

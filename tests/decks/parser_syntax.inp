@@ -1,0 +1,73 @@
+*Heading
+  Same model as parser_sets.inp, written the way real decks are: Mixed Case,
+	tabs,   blanks, comments and whitelisted keywords.
+** a comment line
+
+**another comment
+*part, name=Part-1
+*end part
+*
+*nset,  nset = g , generate
+ 9 , 12 , 1 ,
+*NODE, NSET=all
+1,	0,0,0
+2, 1., 0, 0
+3, 1+0, .1E1, 0
+4, 0, 1.0d+0, 0
+5, 0, 0, 1
+6, 1, 0, 1
+7, 1, 1, 1
+8, 0, 1, 1
+9, 2.D0, 0, 0
+10, 2, 1, 0
+11, 2, 0, 1
+12, 2, 1, 1
+14, 9, 9, 9
+*Element, Type=c3d8, Elset=e1
+1, 1, 2, 3, 4,
+   5, 6, 7, 8
+*ELEMENT , TYPE = C3D8 , ELSET = E2
+2,2,9,10,3,6,11,12,7,
+*elset, elset=eall, GENERATE
+1, 2
+*Elset, Elset=Eref
+e1, E2
+*Nset, Nset=Fix
+8, 1, 5, 4, 1
+*N SET, NSET=BOTH
+g, fix, 2, all, both
+*nset, nset=odd, generate
+1, 14, 3
+*nset, nset=fix
+1
+*boundary
+fix, 1, 3
+*Restart, Write, Frequency=1
+*Physical Constants, Absolute Zero=-273.15
+*Material, Name=steel
+*Elastic, type=isotropic
+2.1d5, .3
+*Expansion
+1.2e-5
+*Conductivity
+50.
+*Specific Heat
+450.
+*Damping, Alpha=0.1
+*Membrane
+1.
+*Solid Section, Elset=eref, Material=STEEL
+*Step, Inc=100, Incf=20
+*Static, Solver=Spooles
+*Controls, Parameters=Time Incrementation
+4, 8
+*Output, Field
+*cload
+g, 3, -10.
+*node print, nset=both
+u
+*Node Print, Nset=Odd
+U,
+*NODE PRINT , NSET=fix , TOTALS=yes
+rf
+*End Step
