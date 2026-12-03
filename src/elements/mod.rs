@@ -5,6 +5,7 @@
 
 mod c3d20;
 mod c3d8;
+mod c3d8r;
 mod face;
 mod isoparametric;
 
@@ -32,15 +33,18 @@ impl ElementStiffness {
 }
 
 /// Fails with `Err(message)` on a degenerate (non-positive Jacobian) element.
+/// `hourglass_modulus` (ccx `stiff(1)`) scales C3D8R hourglass control; other types ignore it.
 pub fn stiffness(
     kind: ElementType,
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
+    hourglass_modulus: f64,
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
         ElementType::C3D20 => c3d20::stiffness(Integration::Full, coords, d),
         ElementType::C3D20R => c3d20::stiffness(Integration::Reduced, coords, d),
+        ElementType::C3D8R => c3d8r::stiffness(coords, d, hourglass_modulus),
     }
 }
 
@@ -57,6 +61,7 @@ pub fn pressure_forces(
         ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
         ElementType::C3D20 => c3d20::pressure_forces(Integration::Full, coords, face, pressure),
         ElementType::C3D20R => c3d20::pressure_forces(Integration::Reduced, coords, face, pressure),
+        ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
     }
 }
 
@@ -71,6 +76,7 @@ pub fn body_forces(
         ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
         ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force_per_volume),
         ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force_per_volume),
+        ElementType::C3D8R => c3d8r::body_forces(coords, force_per_volume),
     }
 }
 
@@ -85,6 +91,7 @@ pub fn strains(
         ElementType::C3D8 => c3d8::strains(coords, u),
         ElementType::C3D20 => c3d20::strains(Integration::Full, coords, u),
         ElementType::C3D20R => c3d20::strains(Integration::Reduced, coords, u),
+        ElementType::C3D8R => c3d8r::strains(coords, u),
     }
 }
 
@@ -93,6 +100,7 @@ pub fn strains(
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D8R => vec![at_points[0]; 8],
         ElementType::C3D20 => c3d20::extrapolate(Integration::Full, at_points),
         ElementType::C3D20R => c3d20::extrapolate(Integration::Reduced, at_points),
     }
@@ -102,7 +110,7 @@ pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f
 /// indices); empty for linear elements.
 pub fn midside_nodes(kind: ElementType) -> &'static [[usize; 3]] {
     match kind {
-        ElementType::C3D8 => &[],
+        ElementType::C3D8 | ElementType::C3D8R => &[],
         ElementType::C3D20 | ElementType::C3D20R => &c3d20::MIDSIDE_EDGES,
     }
 }

@@ -272,7 +272,7 @@ fn nodal_average(
 /// ccx frd element type and the local node order written on the `-2` lines.
 fn frd_element(kind: ElementType) -> (u8, &'static [usize]) {
     match kind {
-        ElementType::C3D8 => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
+        ElementType::C3D8 | ElementType::C3D8R => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
         // frd.c: the second line lists the z-direction midsides 17-20 before 13-16.
         ElementType::C3D20 | ElementType::C3D20R => (
             4,

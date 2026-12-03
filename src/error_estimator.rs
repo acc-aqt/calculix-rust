@@ -36,7 +36,7 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
 
 fn vertex_count(kind: ElementType) -> usize {
     match kind {
-        ElementType::C3D8 | ElementType::C3D20 | ElementType::C3D20R => 8,
+        ElementType::C3D8 | ElementType::C3D8R | ElementType::C3D20 | ElementType::C3D20R => 8,
     }
 }
 
@@ -64,6 +64,8 @@ fn error_percent(kind: ElementType, spread: f64) -> f64 {
                 74.318 * spread - 9.727
             }
         }
+        // errorestimator.f has no heuristic for C3D8R (and its single point has no spread).
+        ElementType::C3D8R => 0.0,
     }
 }
 

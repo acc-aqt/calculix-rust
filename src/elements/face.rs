@@ -16,6 +16,9 @@ pub const QUAD_GAUSS_2X2: [FacePoint; 4] = {
     ]
 };
 
+/// ccx gauss2d1: one point at the face centre, weight 4.
+pub const QUAD_GAUSS_1: [FacePoint; 1] = [([0.0, 0.0], 4.0)];
+
 /// Natural coordinates of the 4-node quad face corners (shape4q.f).
 const QUAD4_CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
 

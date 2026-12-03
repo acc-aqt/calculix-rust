@@ -10,6 +10,8 @@ pub enum ElementType {
     C3D8,
     C3D20,
     C3D20R,
+    /// Reduced (1-point) integration with hourglass control.
+    C3D8R,
 }
 
 impl ElementType {
@@ -18,13 +20,14 @@ impl ElementType {
             "C3D8" => Some(ElementType::C3D8),
             "C3D20" => Some(ElementType::C3D20),
             "C3D20R" => Some(ElementType::C3D20R),
+            "C3D8R" => Some(ElementType::C3D8R),
             _ => None,
         }
     }
 
     pub fn node_count(self) -> usize {
         match self {
-            ElementType::C3D8 => 8,
+            ElementType::C3D8 | ElementType::C3D8R => 8,
             ElementType::C3D20 | ElementType::C3D20R => 20,
         }
     }
@@ -32,7 +35,7 @@ impl ElementType {
     /// Number of faces addressable by `Pn` / `Sn` labels (ccx face numbering).
     pub fn face_count(self) -> usize {
         match self {
-            ElementType::C3D8 | ElementType::C3D20 | ElementType::C3D20R => 6,
+            ElementType::C3D8 | ElementType::C3D8R | ElementType::C3D20 | ElementType::C3D20R => 6,
         }
     }
 }
