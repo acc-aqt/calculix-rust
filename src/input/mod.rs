@@ -6,8 +6,9 @@ mod loads;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Deck, Dof, Element, ElementId, ElementOutput, ElementPrint, ElementType, IsotropicElastic,
-    Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
+    Deck, Dof, Element, ElementId, ElementOutput, ElementPrint, ElementType, Equation,
+    EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest,
+    Step, Totals,
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
@@ -37,7 +38,7 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*SURFACE" => Some(3),
         "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(4),
         "*AMPLITUDE" => Some(5),
-        "*SOLIDSECTION" | "*BOUNDARY" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
+        "*SOLIDSECTION" | "*BOUNDARY" | "*EQUATION" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
         | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(6),
         _ => None,
     }
@@ -79,6 +80,7 @@ impl DeckReader {
             "*AMPLITUDE" => self.read_amplitude(card),
             "*SOLIDSECTION" => self.read_solid_section(card),
             "*BOUNDARY" => self.read_boundary(card),
+            "*EQUATION" => self.read_equation(card),
             "*STEP" => self.read_step(card),
             "*STATIC" => self.read_static(card),
             "*CLOAD" => self.read_cload(card),
@@ -401,6 +403,79 @@ impl DeckReader {
                 .map_err(|e| card.error(e))?;
         }
         Ok(())
+    }
+
+    /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,
+    /// until all terms are read. The first term is the dependent DOF.
+    fn read_equation(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        if self.open_step.is_some() || !self.steps.is_empty() {
+            return Err(card.error("*EQUATION must be placed before the first *STEP"));
+        }
+        let mut lines = card.data.iter();
+        while let Some(header) = lines.next() {
+            let count = header.int(0)?;
+            if count < 1 || header.fields.len() > 1 {
+                return Err(header.error(format!(
+                    "the first line of an equation must hold only its number of terms (>= 1), got {}",
+                    header.fields.join(",")
+                )));
+            }
+            let count = count as usize;
+            let mut terms = Vec::with_capacity(count);
+            while terms.len() < count {
+                let data = lines.next().ok_or_else(|| {
+                    header.error(format!(
+                        "equation is incomplete: {count} terms announced, {} given",
+                        terms.len()
+                    ))
+                })?;
+                if data.fields.len() % 3 != 0 || terms.len() + data.fields.len() / 3 > count {
+                    return Err(data.error(format!(
+                        "expected (node, dof, coefficient) triples completing {count} terms"
+                    )));
+                }
+                for triple in 0..data.fields.len() / 3 {
+                    terms.push(self.equation_term(data, 3 * triple)?);
+                }
+            }
+            let dependent = terms[0];
+            if self
+                .model
+                .equations
+                .iter()
+                .any(|e| (e.dependent().node, e.dependent().dof) == (dependent.node, dependent.dof))
+            {
+                return Err(header.error(format!(
+                    "node {} in direction {} is the dependent DOF of two different equations",
+                    dependent.node, dependent.dof
+                )));
+            }
+            self.model.equations.push(Equation { terms });
+        }
+        Ok(())
+    }
+
+    fn equation_term(&self, data: &DataLine, first: usize) -> Result<EquationTerm> {
+        let node_field = data.field(first);
+        if node_field.parse::<i64>().is_err() {
+            return Err(data.error(format!(
+                "node sets in *EQUATION are not supported (got {node_field})"
+            )));
+        }
+        let node = positive_id(data, first)?;
+        if self.model.node(node).is_none() {
+            return Err(data.error(format!("equation references undefined node {node}")));
+        }
+        let dof = data.int(first + 1)?;
+        if !(1..=3).contains(&dof) {
+            return Err(data.error(format!("unsupported degree of freedom {dof} in *EQUATION")));
+        }
+        Ok(EquationTerm {
+            node,
+            dof: dof as Dof,
+            coefficient: data.real(first + 2)?,
+        })
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {

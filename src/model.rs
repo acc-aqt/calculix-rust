@@ -66,6 +66,32 @@ pub struct Model {
     /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
+    /// `*EQUATION` constraints in input order.
+    pub equations: Vec<Equation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EquationTerm {
+    pub node: NodeId,
+    pub dof: Dof,
+    pub coefficient: f64,
+}
+
+/// Homogeneous linear multi-point constraint Σ cᵢ·uᵢ = 0. The first term is the
+/// dependent DOF, which is eliminated from the system (ccx convention).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Equation {
+    pub terms: Vec<EquationTerm>,
+}
+
+impl Equation {
+    pub fn dependent(&self) -> &EquationTerm {
+        &self.terms[0]
+    }
+
+    pub fn independents(&self) -> &[EquationTerm] {
+        &self.terms[1..]
+    }
 }
 
 impl Model {
