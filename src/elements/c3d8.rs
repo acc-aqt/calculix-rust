@@ -2,6 +2,7 @@
 //! gauss3d2, e_c3d.f). Strain order xx, yy, zz, xy, xz, yz with engineering shear.
 
 use super::ElementStiffness;
+use super::face::{self, QUAD_GAUSS_2X2};
 use crate::material::ElasticityMatrix;
 
 const NODES: usize = 8;
@@ -19,6 +20,16 @@ const CORNERS: [[f64; 3]; NODES] = [
     [-1.0, 1.0, 1.0],
 ];
 
+/// Face node tables (ccx e_c3d.f `ifaceq`, 0-based), ordered for an outward normal.
+const FACES: [[usize; 4]; 6] = [
+    [3, 2, 1, 0],
+    [4, 5, 6, 7],
+    [0, 1, 5, 4],
+    [1, 2, 6, 5],
+    [2, 3, 7, 6],
+    [3, 0, 4, 7],
+];
+
 /// gauss3d2 order: xi fastest, then eta, then zeta; all weights are 1.
 fn integration_points() -> [[f64; 3]; 8] {
     let g = 1.0 / 3f64.sqrt();
@@ -28,6 +39,10 @@ fn integration_points() -> [[f64; 3]; 8] {
         *point = [sign(0), sign(1), sign(2)];
     }
     points
+}
+
+fn shape_functions([xi, eta, zeta]: [f64; 3]) -> [f64; NODES] {
+    CORNERS.map(|[a, b, c]| (1.0 + a * xi) * (1.0 + b * eta) * (1.0 + c * zeta) / 8.0)
 }
 
 /// dN/d(xi, eta, zeta) for all nodes at a point.
@@ -125,4 +140,28 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
         size: SIZE,
         values: k,
     })
+}
+
+pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
+    let nodes = FACES[face - 1];
+    let corners = nodes.map(|n| coords[n]);
+    let face_forces = face::quad4_pressure(&corners, pressure, &QUAD_GAUSS_2X2);
+    let mut forces = vec![0.0; SIZE];
+    for (node, force) in nodes.into_iter().zip(face_forces) {
+        forces[3 * node..3 * node + 3].copy_from_slice(&force);
+    }
+    forces
+}
+
+pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
+    let mut forces = vec![0.0; SIZE];
+    for point in integration_points() {
+        let (_, det) = global_derivatives(coords, point)?;
+        for (a, n_a) in shape_functions(point).into_iter().enumerate() {
+            for j in 0..3 {
+                forces[3 * a + j] += force_per_volume[j] * n_a * det;
+            }
+        }
+    }
+    Ok(forces)
 }

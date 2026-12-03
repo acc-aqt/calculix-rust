@@ -23,6 +23,13 @@ impl ElementType {
             ElementType::C3D8 => 8,
         }
     }
+
+    /// Number of faces addressable by `Pn` / `Sn` labels (ccx face numbering).
+    pub fn face_count(self) -> usize {
+        match self {
+            ElementType::C3D8 => 6,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +51,7 @@ pub struct IsotropicElastic {
 pub struct Material {
     pub name: String,
     pub elastic: Option<IsotropicElastic>,
+    pub density: Option<f64>,
 }
 
 /// Sets keep ccx semantics: input order, duplicates kept.
@@ -55,6 +63,8 @@ pub struct Model {
     pub element_index: HashMap<ElementId, usize>,
     pub node_sets: HashMap<String, Vec<NodeId>>,
     pub element_sets: HashMap<String, Vec<ElementId>>,
+    /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
+    pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
 }
 
@@ -94,6 +104,10 @@ pub struct Step {
     /// Zero-valued SPCs.
     pub fixed_dofs: BTreeSet<(NodeId, Dof)>,
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
+    /// Uniform face pressure per (element, 1-based face); positive pushes into the element.
+    pub pressures: BTreeMap<(ElementId, usize), f64>,
+    /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).
+    pub gravity: BTreeMap<ElementId, [f64; 3]>,
     pub node_prints: Vec<NodePrint>,
 }
 

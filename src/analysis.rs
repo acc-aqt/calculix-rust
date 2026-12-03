@@ -79,10 +79,12 @@ pub fn solve_static_step(
     }
 
     let mut rhs = vec![0.0; dofs.count];
-    for (&(node, dof), &value) in &step.concentrated_loads {
-        // Loads on constrained or element-less DOFs have no effect, as in ccx.
-        if let Some(eq) = dofs.equations[node][dof - 1] {
-            rhs[eq] += value;
+    for (node, force) in external_forces(model, step)?.iter().enumerate() {
+        for (direction, value) in force.iter().enumerate() {
+            // Loads on constrained or element-less DOFs have no effect, as in ccx.
+            if let Some(eq) = dofs.equations[node][direction] {
+                rhs[eq] += value;
+            }
         }
     }
 
@@ -107,12 +109,55 @@ pub fn solve_static_step(
     })
 }
 
-fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
-    let coords: Vec<[f64; 3]> = element
+/// Nodal external forces (concentrated loads plus element face and body loads), by node id.
+fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
+    let mut forces = vec![[0.0; 3]; model.nodes.len()];
+    for (&(node, dof), &value) in &step.concentrated_loads {
+        forces[node][dof - 1] += value;
+    }
+    for (&(id, face), &pressure) in &step.pressures {
+        let element = &model.elements[model.element_index[&id]];
+        let f = elements::pressure_forces(
+            element.kind,
+            &element_coords(model, element),
+            face,
+            pressure,
+        );
+        scatter(&mut forces, element, &f);
+    }
+    for (&id, &acceleration) in &step.gravity {
+        let element = &model.elements[model.element_index[&id]];
+        let material = &model.materials[element.material.expect("validated section")];
+        let density = material.density.expect("validated density");
+        let f = elements::body_forces(
+            element.kind,
+            &element_coords(model, element),
+            acceleration.map(|a| density * a),
+        )
+        .map_err(|e| Error::Model(format!("element {id}: {e}")))?;
+        scatter(&mut forces, element, &f);
+    }
+    Ok(forces)
+}
+
+fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
+    for (a, &node) in element.nodes.iter().enumerate() {
+        for direction in 0..3 {
+            forces[node][direction] += element_forces[3 * a + direction];
+        }
+    }
+}
+
+fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
+    element
         .nodes
         .iter()
         .map(|&n| model.node(n).expect("validated node"))
-        .collect();
+        .collect()
+}
+
+fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
+    let coords = element_coords(model, element);
     let material = &model.materials[element.material.expect("validated section")];
     let d = material::isotropic(material.elastic.expect("validated elastic"));
     elements::stiffness(element.kind, &coords, &d)
@@ -128,12 +173,7 @@ fn internal_forces(model: &Model, displacements: &[[f64; 3]]) -> Result<Vec<[f64
             .iter()
             .flat_map(|&n| displacements[n])
             .collect();
-        let f = k.times(&u);
-        for (a, &node) in element.nodes.iter().enumerate() {
-            for direction in 0..3 {
-                forces[node][direction] += f[3 * a + direction];
-            }
-        }
+        scatter(&mut forces, element, &k.times(&u));
     }
     Ok(forces)
 }
