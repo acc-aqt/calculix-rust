@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use crate::analysis::StepResult;
+use crate::material;
 use crate::model::{
     ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, Step, Totals,
 };
@@ -55,13 +56,31 @@ fn write_element_print(
     )
     .unwrap();
     for &id in &model.element_sets[&request.set] {
-        let points = &result.integration_points[model.element_index[&id]];
-        for (index, point) in points.iter().enumerate() {
-            let values = match request.output {
+        let element_index = model.element_index[&id];
+        let orientation = model.elements[element_index]
+            .orientation
+            .filter(|_| !request.global)
+            .map(|index| &model.orientations[index]);
+        for (index, point) in result.integration_points[element_index].iter().enumerate() {
+            let global = match request.output {
                 ElementOutput::Stress => &point.stress,
                 ElementOutput::Strain => &point.strain,
             };
-            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(values)).unwrap();
+            let (values, suffix) = match orientation {
+                // printoutint.f: material axes, then the name as Fortran `1x,a20`.
+                Some(o) => (
+                    material::tensor_to_local(global, &o.axes),
+                    format!(" {:<20.20}", o.name),
+                ),
+                None => (*global, String::new()),
+            };
+            writeln!(
+                out,
+                "{id:>10} {:>3}{}{suffix}",
+                index + 1,
+                e13_6_columns(&values)
+            )
+            .unwrap();
         }
     }
 }

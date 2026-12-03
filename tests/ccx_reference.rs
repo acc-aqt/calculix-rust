@@ -78,6 +78,16 @@ fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
 }
 
 #[test]
+fn orthotropic_material_with_rotated_orientation_prints_local_axes_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8_ortho_orientation");
+}
+
+#[test]
+fn engineering_constants_skew_and_isotropic_orientations_and_global_prints_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_ortho_mixed_orientations");
+}
+
+#[test]
 fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
     common::assert_deck_matches_ccx("multistep_print_persistence");
 }
@@ -85,4 +95,14 @@ fn node_and_element_print_requests_persist_independently_across_steps_like_ccx()
 #[test]
 fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
     common::assert_deck_matches_ccx("multistep_equation_prescribed");
+}
+
+#[test]
+fn frd_mesh_blocks_sort_by_number_skip_orphan_nodes_and_number_materials_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8_frd_mesh_layout");
+}
+
+#[test]
+fn frd_requests_persist_across_steps_and_blocks_are_numbered_per_file_like_ccx() {
+    common::assert_deck_matches_ccx("multistep_file_requests");
 }

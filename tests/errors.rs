@@ -163,11 +163,56 @@ fn unsupported_el_print_output_names_label_and_line() {
 }
 
 #[test]
+fn unsupported_el_file_output_names_label_and_line() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL FILE\nS,ENER\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("ener", &deck), &["ENER", "line 24"]);
+}
+
+#[test]
+fn node_file_restricted_to_a_node_set_is_not_supported_yet() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*NODE FILE,NSET=NALL\nU\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("nset", &deck), &["NSET", "line 23"]);
+}
+
+#[test]
 fn el_print_of_undefined_element_set_fails() {
     let deck = format!(
         "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=NOPE\nS\n*END STEP\n"
     );
     assert_fails_with(&common::run_deck("noset", &deck), &["NOPE", "line 23"]);
+}
+
+#[test]
+fn solid_section_with_undefined_orientation_fails() {
+    let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=OR9")
+        + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(&common::run_deck("noori", &deck), &["OR9", "line 15"]);
+}
+
+#[test]
+fn cylindrical_orientation_is_rejected_as_unsupported() {
+    let deck =
+        format!("{MESH}*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("cyl", &deck), &["SYSTEM=C", "line 16"]);
+}
+
+#[test]
+fn anisotropic_elastic_is_rejected_as_unsupported() {
+    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=ANISO\n") + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(
+        &common::run_deck("aniso", &deck),
+        &["TYPE=ANISO", "line 13"],
+    );
+}
+
+#[test]
+fn parallel_orientation_points_fail() {
+    let deck = format!("{MESH}*ORIENTATION,NAME=BAD\n1,0,0,2,0,0\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("par", &deck), &["parallel", "line 17"]);
 }
 
 #[test]
