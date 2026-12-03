@@ -11,7 +11,7 @@ use crate::material;
 use crate::model::{
     Deck, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, Equation,
     EquationTerm, FileRequests, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    Orientation, PrintRequest, Step, Totals,
+    Orientation, PrintRequest, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
@@ -33,6 +33,9 @@ pub fn read_deck(path: &str) -> Result<Deck> {
                 continue;
             }
             "*STEP" => seen_step = true,
+            "*TRANSFORM" if seen_step => {
+                return Err(card.error("*TRANSFORM must be placed before the first *STEP"));
+            }
             _ => {}
         }
         if is_ignored(&card) {
@@ -97,6 +100,7 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*NSET" => Some(20),
         "*ELSET" => Some(30),
         "*SURFACE" => Some(40),
+        "*TRANSFORM" => Some(50),
         "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(60),
         "*ORIENTATION" => Some(70),
         "*AMPLITUDE" => Some(80),
@@ -142,6 +146,7 @@ impl DeckReader {
             "*NSET" => self.read_set(card, SetKind::Node),
             "*ELSET" => self.read_set(card, SetKind::Element),
             "*SURFACE" => self.read_surface(card),
+            "*TRANSFORM" => self.read_transform(card),
             "*MATERIAL" => self.read_material(card),
             "*ELASTIC" => self.read_elastic(card),
             "*DENSITY" => self.read_density(card),
@@ -399,6 +404,47 @@ impl DeckReader {
         Ok(())
     }
 
+    /// `*TRANSFORM, NSET=, TYPE=R|C` with one line `a1,a2,a3,b1,b2,b3` (ccx transforms.f).
+    fn read_transform(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NSET", "TYPE"])?;
+        let set = card.required_param("NSET")?;
+        let kind = match card.param("TYPE") {
+            None => TransformKind::Rectangular,
+            Some(t) if t.starts_with('R') => TransformKind::Rectangular,
+            Some(t) if t.starts_with('C') => TransformKind::Cylindrical,
+            Some(other) => return Err(card.error(format!("unsupported *TRANSFORM TYPE={other}"))),
+        };
+        let [data] = card.data.as_slice() else {
+            return Err(card.error("*TRANSFORM needs exactly one data line a1,a2,a3,b1,b2,b3"));
+        };
+        let a = [data.real(0)?, data.real(1)?, data.real(2)?];
+        let b = [data.real(3)?, data.real(4)?, data.real(5)?];
+        match kind {
+            TransformKind::Rectangular if material::rectangular_axes(a, b).is_none() => {
+                return Err(
+                    data.error("transform vectors a and b must be non-zero and not parallel")
+                );
+            }
+            TransformKind::Cylindrical if a == b => {
+                return Err(
+                    data.error("the two axis points of a cylindrical transform must differ")
+                );
+            }
+            _ => {}
+        }
+        let nodes = self
+            .model
+            .node_sets
+            .get(set)
+            .ok_or_else(|| card.error(format!("node set {set} is not defined")))?;
+        let index = self.model.transforms.len();
+        for &node in nodes {
+            self.model.node_transforms.insert(node, index);
+        }
+        self.model.transforms.push(Transform { kind, a, b });
+        Ok(())
+    }
+
     fn read_material(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME"])?;
         card.expect_no_data()?;
@@ -636,6 +682,7 @@ impl DeckReader {
                     terms.push(self.equation_term(data, 3 * triple)?);
                 }
             }
+            let terms = self.expand_transformed_terms(header, &terms)?;
             let dependent = terms[0];
             if self
                 .model
@@ -651,6 +698,56 @@ impl DeckReader {
             self.model.equations.push(Equation { terms });
         }
         Ok(())
+    }
+
+    /// ccx equations.f: a term c·u_local(dir) on a transformed node becomes Σ_j c·a(j,dir)·u_j
+    /// (global directions starting at dir, |a| < 1e-5 dropped). For the first term the
+    /// global direction that comes first is the dependent one: the first from dir on that is
+    /// not the dependent DOF of an earlier equation and has |a| >= 1e-5.
+    fn expand_transformed_terms(
+        &self,
+        header: &DataLine,
+        terms: &[EquationTerm],
+    ) -> Result<Vec<EquationTerm>> {
+        let mut expanded = Vec::with_capacity(terms.len());
+        for (index, term) in terms.iter().enumerate() {
+            let Some(axes) = self.model.local_axes(term.node) else {
+                expanded.push(*term);
+                continue;
+            };
+            let column = term.dof - 1;
+            let usable = |direction: usize| axes[direction][column].abs() >= 1e-5;
+            let mut start = column;
+            if index == 0 {
+                start = (0..3)
+                    .map(|k| (column + k) % 3)
+                    .find(|&direction| {
+                        usable(direction)
+                            && !self.model.equations.iter().any(|e| {
+                                (e.dependent().node, e.dependent().dof)
+                                    == (term.node, direction + 1)
+                            })
+                    })
+                    .ok_or_else(|| {
+                        header.error(format!(
+                            "the local direction {} of node {} cannot be the dependent side of \
+                             an equation: all its global DOFs are used by other equations",
+                            term.dof, term.node
+                        ))
+                    })?;
+            }
+            expanded.extend(
+                (0..3)
+                    .map(|k| (start + k) % 3)
+                    .filter(|&direction| usable(direction))
+                    .map(|direction| EquationTerm {
+                        node: term.node,
+                        dof: direction + 1,
+                        coefficient: term.coefficient * axes[direction][column],
+                    }),
+            );
+        }
+        Ok(expanded)
     }
 
     fn equation_term(&self, data: &DataLine, first: usize) -> Result<EquationTerm> {
@@ -801,7 +898,7 @@ impl DeckReader {
     }
 
     fn read_node_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["NSET", "TOTALS"])?;
+        card.check_params(&["NSET", "TOTALS", "GLOBAL"])?;
         let set = card.required_param("NSET")?.to_string();
         if !self.model.node_sets.contains_key(&set) {
             return Err(card.error(format!("node set {set} is not defined")));
@@ -812,6 +909,8 @@ impl DeckReader {
             Some("ONLY") => Totals::Only,
             Some(other) => return Err(card.error(format!("unsupported TOTALS={other}"))),
         };
+        // ccx nodeprints.f defaults to the local axes of transformed nodes.
+        let global = global_param(card, false)?;
         let mut prints = Vec::new();
         for data in &card.data {
             for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -826,6 +925,7 @@ impl DeckReader {
                     set: set.clone(),
                     output,
                     totals,
+                    global,
                 }));
             }
         }
@@ -844,11 +944,7 @@ impl DeckReader {
             return Err(card.error(format!("element set {set} is not defined")));
         }
         // ccx elprints.f defaults to the material axes of oriented elements.
-        let global = match card.param("GLOBAL") {
-            None | Some("NO") => false,
-            Some("YES") => true,
-            Some(other) => return Err(card.error(format!("unsupported GLOBAL={other}"))),
-        };
+        let global = global_param(card, false)?;
         let mut prints = Vec::new();
         for data in &card.data {
             for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -877,6 +973,8 @@ impl DeckReader {
 
     fn read_node_file(&mut self, card: &Card) -> Result<()> {
         let labels = file_labels(card, &["U", "RF"])?;
+        // ccx noelfiles.f defaults to global axes; the setting belongs to each label.
+        let local = !global_param(card, true)?;
         let open = step_of(&mut self.open_step, card)?;
         if !std::mem::replace(&mut open.node_file_seen, true) {
             self.files.displacement = false;
@@ -884,8 +982,14 @@ impl DeckReader {
         }
         for label in labels {
             match label.as_str() {
-                "U" => self.files.displacement = true,
-                _ => self.files.reaction_force = true,
+                "U" => {
+                    self.files.displacement = true;
+                    self.files.displacement_local = local;
+                }
+                _ => {
+                    self.files.reaction_force = true;
+                    self.files.reaction_force_local = local;
+                }
             }
         }
         Ok(())
@@ -1114,13 +1218,7 @@ fn print_op_new_ignored(keyword: &str) {
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`.
 fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
     card.check_params(&["GLOBAL"])?;
-    // GLOBAL only matters with *TRANSFORM or orientations, which are not supported yet.
-    if let Some(global) = card.param("GLOBAL")
-        && global != "YES"
-        && global != "NO"
-    {
-        return Err(card.error(format!("unsupported GLOBAL={global}")));
-    }
+    global_param(card, true)?;
     let mut labels = Vec::new();
     for data in &card.data {
         for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -1131,6 +1229,16 @@ fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
         }
     }
     Ok(labels)
+}
+
+/// `GLOBAL=YES|NO`, or `default` without the parameter.
+fn global_param(card: &Card, default: bool) -> Result<bool> {
+    match card.param("GLOBAL") {
+        None => Ok(default),
+        Some("YES") => Ok(true),
+        Some("NO") => Ok(false),
+        Some(other) => Err(card.error(format!("unsupported GLOBAL={other}"))),
+    }
 }
 
 fn step_of<'a>(open_step: &'a mut Option<OpenStep>, card: &Card) -> Result<&'a mut OpenStep> {

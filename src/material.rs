@@ -129,6 +129,32 @@ pub fn rectangular_axes(a: [f64; 3], b: [f64; 3]) -> Option<Axes> {
     Some([0, 1, 2].map(|i| [e1[i], e2[i], e3[i]]))
 }
 
+/// ccx transformatrix.f, cylindrical system with its axis through the points a and b,
+/// evaluated at `point`: e3 = axial (a to b), e1 = radial, e2 = e3 x e1 (tangential). On
+/// the axis the radial direction is ccx's arbitrary perpendicular. The caller ensures a ≠ b.
+pub fn cylindrical_axes(a: [f64; 3], b: [f64; 3], point: [f64; 3]) -> Axes {
+    let e3 = normalized(std::array::from_fn(|i| b[i] - a[i])).expect("distinct axis points");
+    let radial: [f64; 3] = std::array::from_fn(|i| point[i] - a[i]);
+    let along = dot(radial, e3);
+    let mut e1: [f64; 3] = std::array::from_fn(|i| radial[i] - along * e3[i]);
+    if dot(e1, e1).sqrt() < 1e-10 {
+        e1 = if e3[0].abs() > 1e-10 {
+            [-e3[1] / e3[0], 1.0, 0.0]
+        } else if e3[1].abs() > 1e-10 {
+            [0.0, -e3[2] / e3[1], 1.0]
+        } else {
+            [1.0, 0.0, -e3[0] / e3[2]]
+        };
+    }
+    let e1 = normalized(e1).expect("non-zero radial direction");
+    let e2 = [
+        e3[1] * e1[2] - e1[1] * e3[2],
+        e3[2] * e1[0] - e1[2] * e3[0],
+        e3[0] * e1[1] - e1[0] * e3[1],
+    ];
+    [0, 1, 2].map(|i| [e1[i], e2[i], e3[i]])
+}
+
 /// ccx orientations.f: extra rotation of the system by `degrees` about its local axis
 /// `axis` (0-based), applied to e1 and e2 (Rodrigues' formula).
 pub fn rotate_about_local_axis(axes: &Axes, axis: usize, degrees: f64) -> Axes {

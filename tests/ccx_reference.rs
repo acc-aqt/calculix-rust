@@ -118,6 +118,46 @@ fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
 }
 
 #[test]
+fn single_distorted_c3d6_with_point_load_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_cload");
+}
+
+#[test]
+fn single_distorted_c3d6_with_pressure_on_warped_quad_face_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_pres");
+}
+
+#[test]
+fn c3d6_under_tension_on_triangle_and_quad_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_uni");
+}
+
+#[test]
+fn single_distorted_c3d6_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_grav");
+}
+
+#[test]
+fn single_distorted_c3d15_with_point_load_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_cload");
+}
+
+#[test]
+fn single_distorted_c3d15_with_pressure_on_warped_quad_face_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_pres");
+}
+
+#[test]
+fn c3d15_under_tension_on_triangle_and_quad_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_uni");
+}
+
+#[test]
+fn single_distorted_c3d15_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_grav");
+}
+
+#[test]
 fn c3d4_beam_under_point_loads_matches_ccx() {
     common::assert_deck_matches_ccx("c3d4_cload");
 }
@@ -155,6 +195,31 @@ fn frd_mesh_blocks_sort_by_number_skip_orphan_nodes_and_number_materials_like_cc
 #[test]
 fn frd_requests_persist_across_steps_and_blocks_are_numbered_per_file_like_ccx() {
     common::assert_deck_matches_ccx("multistep_file_requests");
+}
+
+#[test]
+fn rectangular_transform_with_local_spcs_loads_and_output_matches_ccx() {
+    common::assert_deck_matches_ccx("transform_rectangular");
+}
+
+#[test]
+fn cylindrical_transform_with_nodes_on_the_axis_matches_ccx() {
+    common::assert_deck_matches_ccx("transform_cylindrical");
+}
+
+#[test]
+fn transform_combined_with_equations_matches_ccx() {
+    common::assert_deck_matches_ccx("transform_equation");
+}
+
+#[test]
+fn distorted_c3d6_beam_under_cload_face_pressures_then_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_beam");
+}
+
+#[test]
+fn distorted_c3d15_beam_with_curved_edges_under_cload_face_pressures_then_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_beam");
 }
 
 #[test]

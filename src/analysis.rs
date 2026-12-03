@@ -5,7 +5,7 @@ use crate::constraints::{Affine, DofMap};
 use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Elastic, Element, Model, Step};
+use crate::model::{Elastic, Element, Model, Step, to_global};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
@@ -98,7 +98,17 @@ pub fn solve_static_step(
 fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
     let mut forces = vec![[0.0; 3]; model.nodes.len()];
     for (&(node, dof), &value) in &step.concentrated_loads {
-        forces[node][dof - 1] += value;
+        // On a transformed node the load acts in local direction `dof` (ccx mafillsmforc.f).
+        match model.local_axes(node) {
+            Some(axes) => {
+                let mut local = [0.0; 3];
+                local[dof - 1] = value;
+                for (sum, f) in forces[node].iter_mut().zip(to_global(&axes, local)) {
+                    *sum += f;
+                }
+            }
+            None => forces[node][dof - 1] += value,
+        }
     }
     for (&(id, face), &pressure) in &step.pressures {
         let element = &model.elements[model.element_index[&id]];
