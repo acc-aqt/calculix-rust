@@ -272,7 +272,9 @@ fn nodal_average(
 /// ccx frd element type and the local node order written on the `-2` lines.
 fn frd_element(kind: ElementType) -> (u8, &'static [usize]) {
     match kind {
-        ElementType::C3D8 => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
+        ElementType::C3D8 | ElementType::C3D8R => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
+        ElementType::C3D4 => (3, &[0, 1, 2, 3]),
+        ElementType::C3D10 => (6, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
     }
 }
 

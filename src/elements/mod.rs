@@ -4,10 +4,14 @@
 //! nodes, and the consistent nodal forces of a face pressure and of a body force.
 
 mod c3d8;
+mod c3d8r;
 mod face;
+mod isoparametric;
+mod tet;
 
 use crate::material::ElasticityMatrix;
 use crate::model::ElementType;
+use tet::Tet;
 
 /// Dense row-major element stiffness of size `3 * nodes`.
 pub struct ElementStiffness {
@@ -28,13 +32,18 @@ impl ElementStiffness {
 }
 
 /// Fails with `Err(message)` on a degenerate (non-positive Jacobian) element.
+/// `hourglass_modulus` (ccx `stiff(1)`) scales C3D8R hourglass control; other types ignore it.
 pub fn stiffness(
     kind: ElementType,
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
+    hourglass_modulus: f64,
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+        ElementType::C3D8R => c3d8r::stiffness(coords, d, hourglass_modulus),
+        ElementType::C3D4 => tet::stiffness(Tet::Linear, coords, d),
+        ElementType::C3D10 => tet::stiffness(Tet::Quadratic, coords, d),
     }
 }
 
@@ -49,6 +58,9 @@ pub fn pressure_forces(
 ) -> Vec<f64> {
     match kind {
         ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+        ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
+        ElementType::C3D4 => tet::pressure_forces(Tet::Linear, coords, face, pressure),
+        ElementType::C3D10 => tet::pressure_forces(Tet::Quadratic, coords, face, pressure),
     }
 }
 
@@ -61,6 +73,9 @@ pub fn body_forces(
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
         ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
+        ElementType::C3D8R => c3d8r::body_forces(coords, force_per_volume),
+        ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force_per_volume),
+        ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force_per_volume),
     }
 }
 
@@ -73,6 +88,9 @@ pub fn strains(
 ) -> std::result::Result<Vec<[f64; 6]>, String> {
     match kind {
         ElementType::C3D8 => c3d8::strains(coords, u),
+        ElementType::C3D8R => c3d8r::strains(coords, u),
+        ElementType::C3D4 => tet::strains(Tet::Linear, coords, u),
+        ElementType::C3D10 => tet::strains(Tet::Quadratic, coords, u),
     }
 }
 
@@ -81,5 +99,18 @@ pub fn strains(
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D8R => vec![at_points[0]; 8],
+        ElementType::C3D4 => tet::extrapolate(Tet::Linear, at_points),
+        ElementType::C3D10 => tet::extrapolate(Tet::Quadratic, at_points),
+    }
+}
+
+/// Midside nodes as pairs of element-local corner indices (0-based), in node order after
+/// the corners; empty for linear elements.
+pub fn midside_edges(kind: ElementType) -> &'static [[usize; 2]] {
+    match kind {
+        ElementType::C3D8 | ElementType::C3D8R => &[],
+        ElementType::C3D4 => tet::midside_edges(Tet::Linear),
+        ElementType::C3D10 => tet::midside_edges(Tet::Quadratic),
     }
 }
