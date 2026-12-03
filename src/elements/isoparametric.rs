@@ -132,3 +132,24 @@ fn b_matrix(dn: &[[f64; 3]]) -> [Vec<f64>; 6] {
     }
     b
 }
+
+/// Integration-point tensors extrapolated to nodes with a literal ccx extrapolate.f matrix
+/// (rows = nodes, columns = integration points), followed by the midside nodes `(a, b)`
+/// (0-based edge corners), each the mean of its two corners (extrapolate.f).
+pub fn extrapolate<const P: usize>(
+    matrix: &[[f64; P]],
+    midsides: &[(usize, usize)],
+    at_points: &[[f64; 6]],
+) -> Vec<[f64; 6]> {
+    let mut nodes: Vec<[f64; 6]> = matrix
+        .iter()
+        .map(|weights| {
+            std::array::from_fn(|k| weights.iter().zip(at_points).map(|(w, p)| w * p[k]).sum())
+        })
+        .collect();
+    for &(a, b) in midsides {
+        let value = std::array::from_fn(|k| (nodes[a][k] + nodes[b][k]) / 2.0);
+        nodes.push(value);
+    }
+    nodes
+}

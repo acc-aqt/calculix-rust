@@ -4,7 +4,7 @@
 
 use super::ElementStiffness;
 use super::face::{self, FaceShape, QUAD_GAUSS_1, TRI_GAUSS_1};
-use super::isoparametric::{Isoparametric, VolumePoint};
+use super::isoparametric::{self, Isoparametric, VolumePoint};
 use crate::material::ElasticityMatrix;
 
 const NODES: usize = 6;
@@ -69,4 +69,20 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f
         (FaceShape::Quad4, &QUAD_GAUSS_1)
     };
     face::element_pressure_forces(coords, nodes, shape, pressure, points)
+}
+
+/// ccx extrapolate.f `a2` (literal values, rows = nodes, columns = integration points).
+/// ccx assigns the upper point to nodes 2, 4 and 6; reproduced as is to match its output.
+const EXTRAPOLATION: [[f64; 2]; NODES] = [
+    [1.1455, -0.1455],
+    [-0.1455, 1.1455],
+    [1.1455, -0.1455],
+    [-0.1455, 1.1455],
+    [1.1455, -0.1455],
+    [-0.1455, 1.1455],
+];
+
+/// Integration-point tensors extrapolated to the six nodes.
+pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    isoparametric::extrapolate(&EXTRAPOLATION, &[], at_points)
 }

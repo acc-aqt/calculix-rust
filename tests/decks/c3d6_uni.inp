@@ -36,4 +36,8 @@ C3D6 single element fixture case=uni
 U,RF
 *EL PRINT,ELSET=EALL
 S,E
+*NODE FILE
+U,RF
+*EL FILE
+S,E
 *END STEP

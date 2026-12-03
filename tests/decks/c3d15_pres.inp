@@ -41,4 +41,8 @@ C3D15 single element fixture case=pres
 U,RF
 *EL PRINT,ELSET=EALL
 S,E
+*NODE FILE
+U,RF
+*EL FILE
+S,E
 *END STEP

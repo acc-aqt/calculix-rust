@@ -4,7 +4,7 @@
 
 use super::ElementStiffness;
 use super::face::{self, FaceShape, QUAD_GAUSS_2X2, TRI_GAUSS_3};
-use super::isoparametric::{Isoparametric, VolumePoint};
+use super::isoparametric::{self, Isoparametric, VolumePoint};
 use crate::material::ElasticityMatrix;
 
 /// gauss3d8: 3-point triangle rule (fastest) times 3-point Gauss in zeta.
@@ -67,12 +67,28 @@ fn shape_functions([xi, et, ze]: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
         ],
         [0.5 * zp * (4.0 * xi + ze - 2.0), 0.0, xi * (xi + ze - 0.5)],
         [0.0, 0.5 * zp * (4.0 * et + ze - 2.0), et * (et + ze - 0.5)],
-        [2.0 * zm * (1.0 - 2.0 * xi - et), -2.0 * xi * zm, -2.0 * xi * a],
+        [
+            2.0 * zm * (1.0 - 2.0 * xi - et),
+            -2.0 * xi * zm,
+            -2.0 * xi * a,
+        ],
         [2.0 * et * zm, 2.0 * xi * zm, -2.0 * xi * et],
-        [-2.0 * et * zm, 2.0 * zm * (1.0 - xi - 2.0 * et), -2.0 * et * a],
-        [2.0 * zp * (1.0 - 2.0 * xi - et), -2.0 * xi * zp, 2.0 * xi * a],
+        [
+            -2.0 * et * zm,
+            2.0 * zm * (1.0 - xi - 2.0 * et),
+            -2.0 * et * a,
+        ],
+        [
+            2.0 * zp * (1.0 - 2.0 * xi - et),
+            -2.0 * xi * zp,
+            2.0 * xi * a,
+        ],
         [2.0 * et * zp, 2.0 * xi * zp, 2.0 * xi * et],
-        [-2.0 * et * zp, 2.0 * zp * (1.0 - xi - 2.0 * et), 2.0 * et * a],
+        [
+            -2.0 * et * zp,
+            2.0 * zp * (1.0 - xi - 2.0 * et),
+            2.0 * et * a,
+        ],
         [-zz, -zz, -2.0 * a * ze],
         [zz, 0.0, -2.0 * xi * ze],
         [0.0, zz, -2.0 * et * ze],
@@ -112,4 +128,45 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f
         (FaceShape::Quad8, &QUAD_GAUSS_2X2)
     };
     face::element_pressure_forces(coords, nodes, shape, pressure, points)
+}
+
+/// Midside nodes 7..15 as 0-based (corner, corner) pairs (extrapolate.f `nonei15`).
+pub const MIDSIDES: [(usize, usize); 9] = [
+    (0, 1),
+    (1, 2),
+    (2, 0),
+    (3, 4),
+    (4, 5),
+    (5, 3),
+    (0, 3),
+    (1, 4),
+    (2, 5),
+];
+
+/// ccx extrapolate.f `a9` (literal values, rows = corner nodes, columns = gauss3d8 points).
+const EXTRAPOLATION: [[f64; 9]; 6] = [
+    [
+        1.63138, -0.32628, -0.32628, 0.55556, -0.11111, -0.11111, -0.52027, 0.10405, 0.10405,
+    ],
+    [
+        -0.32628, 1.63138, -0.32628, -0.11111, 0.55556, -0.11111, 0.10405, -0.52027, 0.10405,
+    ],
+    [
+        -0.32628, -0.32628, 1.63138, -0.11111, -0.11111, 0.55556, 0.10405, 0.10405, -0.52027,
+    ],
+    [
+        -0.52027, 0.10405, 0.10405, 0.55556, -0.11111, -0.11111, 1.63138, -0.32628, -0.32628,
+    ],
+    [
+        0.10405, -0.52027, 0.10405, -0.11111, 0.55556, -0.11111, -0.32628, 1.63138, -0.32628,
+    ],
+    [
+        0.10405, 0.10405, -0.52027, -0.11111, -0.11111, 0.55556, -0.32628, -0.32628, 1.63138,
+    ],
+];
+
+/// Integration-point tensors extrapolated to the corners; midside nodes get the mean of
+/// their edge corners.
+pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    isoparametric::extrapolate(&EXTRAPOLATION, &MIDSIDES, at_points)
 }

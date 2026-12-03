@@ -56,4 +56,10 @@ C3D15 single element fixture case=uni
 U,RF
 *EL PRINT,ELSET=EALL
 S,E
+*NODE FILE
+U,RF
+** No S in the .frd: under hydrostatic stress the ERROR block is cube-root round-off noise
+** (calceigenvalues), which no two implementations reproduce. The .dat checks S.
+*EL FILE
+E
 *END STEP
