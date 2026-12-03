@@ -669,6 +669,9 @@ impl DeckReader {
             }
             let count = count as usize;
             let mut terms = Vec::with_capacity(count);
+            // ccx equations.f: a node set in place of the first node repeats the equation for
+            // every node of the set (other terms unchanged).
+            let mut set_nodes = None;
             while terms.len() < count {
                 let data = lines.next().ok_or_else(|| {
                     header.error(format!(
@@ -682,24 +685,41 @@ impl DeckReader {
                     )));
                 }
                 for triple in 0..data.fields.len() / 3 {
-                    terms.push(self.equation_term(data, 3 * triple)?);
+                    let first = 3 * triple;
+                    let node = if terms.is_empty() && data.field(first).parse::<i64>().is_err() {
+                        let nodes = self.equation_set_nodes(data, first)?;
+                        let node = nodes[0];
+                        set_nodes = Some(nodes);
+                        node
+                    } else {
+                        self.equation_node(data, first)?
+                    };
+                    terms.push(equation_term(data, first, node)?);
                 }
             }
-            let terms = self.expand_transformed_terms(header, &terms)?;
-            let dependent = terms[0];
-            if self
-                .model
-                .equations
-                .iter()
-                .any(|e| (e.dependent().node, e.dependent().dof) == (dependent.node, dependent.dof))
-            {
-                return Err(header.error(format!(
-                    "node {} in direction {} is the dependent DOF of two different equations",
-                    dependent.node, dependent.dof
-                )));
+            for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
+                terms[0].node = node;
+                self.add_equation(header, &terms)?;
             }
-            self.model.equations.push(Equation { terms });
         }
+        Ok(())
+    }
+
+    fn add_equation(&mut self, header: &DataLine, terms: &[EquationTerm]) -> Result<()> {
+        let terms = self.expand_transformed_terms(header, terms)?;
+        let dependent = terms[0];
+        if self
+            .model
+            .equations
+            .iter()
+            .any(|e| (e.dependent().node, e.dependent().dof) == (dependent.node, dependent.dof))
+        {
+            return Err(header.error(format!(
+                "node {} in direction {} is the dependent DOF of two different equations",
+                dependent.node, dependent.dof
+            )));
+        }
+        self.model.equations.push(Equation { terms });
         Ok(())
     }
 
@@ -753,26 +773,25 @@ impl DeckReader {
         Ok(expanded)
     }
 
-    fn equation_term(&self, data: &DataLine, first: usize) -> Result<EquationTerm> {
-        let node_field = data.field(first);
-        if node_field.parse::<i64>().is_err() {
-            return Err(data.error(format!(
-                "node sets in *EQUATION are not supported (got {node_field})"
-            )));
-        }
+    fn equation_node(&self, data: &DataLine, first: usize) -> Result<NodeId> {
         let node = positive_id(data, first)?;
         if self.model.node(node).is_none() {
             return Err(data.error(format!("equation references undefined node {node}")));
         }
-        let dof = data.int(first + 1)?;
-        if !(1..=3).contains(&dof) {
-            return Err(data.error(format!("unsupported degree of freedom {dof} in *EQUATION")));
+        Ok(node)
+    }
+
+    fn equation_set_nodes(&self, data: &DataLine, first: usize) -> Result<Vec<NodeId>> {
+        let name = data.field(first);
+        let nodes = self
+            .model
+            .node_sets
+            .get(name)
+            .ok_or_else(|| data.error(format!("node set {name} is not defined")))?;
+        if let Some(&node) = nodes.iter().find(|&&n| self.model.node(n).is_none()) {
+            return Err(data.error(format!("equation references undefined node {node}")));
         }
-        Ok(EquationTerm {
-            node,
-            dof: dof as Dof,
-            coefficient: data.real(first + 2)?,
-        })
+        Ok(nodes.clone())
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {
@@ -1225,6 +1244,18 @@ fn print_op_new_ignored(keyword: &str) {
 }
 
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`.
+fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<EquationTerm> {
+    let dof = data.int(first + 1)?;
+    if !(1..=3).contains(&dof) {
+        return Err(data.error(format!("unsupported degree of freedom {dof} in *EQUATION")));
+    }
+    Ok(EquationTerm {
+        node,
+        dof: dof as Dof,
+        coefficient: data.real(first + 2)?,
+    })
+}
+
 fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
     card.check_params(&["GLOBAL"])?;
     global_param(card, true)?;
