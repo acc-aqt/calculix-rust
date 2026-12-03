@@ -7,34 +7,44 @@ pub type ElementId = usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementType {
+    C3D8,
+    /// Reduced (1-point) integration with hourglass control.
+    C3D8R,
+    C3D4,
+    C3D10,
     C3D6,
     C3D15,
-    C3D8,
 }
 
 impl ElementType {
     pub fn from_label(label: &str) -> Option<Self> {
         match label {
+            "C3D8" => Some(ElementType::C3D8),
+            "C3D8R" => Some(ElementType::C3D8R),
+            "C3D4" => Some(ElementType::C3D4),
+            "C3D10" => Some(ElementType::C3D10),
             "C3D6" => Some(ElementType::C3D6),
             "C3D15" => Some(ElementType::C3D15),
-            "C3D8" => Some(ElementType::C3D8),
             _ => None,
         }
     }
 
     pub fn node_count(self) -> usize {
         match self {
+            ElementType::C3D8 | ElementType::C3D8R => 8,
+            ElementType::C3D4 => 4,
+            ElementType::C3D10 => 10,
             ElementType::C3D6 => 6,
             ElementType::C3D15 => 15,
-            ElementType::C3D8 => 8,
         }
     }
 
     /// Number of faces addressable by `Pn` / `Sn` labels (ccx face numbering).
     pub fn face_count(self) -> usize {
         match self {
+            ElementType::C3D8 | ElementType::C3D8R => 6,
+            ElementType::C3D4 | ElementType::C3D10 => 4,
             ElementType::C3D6 | ElementType::C3D15 => 5,
-            ElementType::C3D8 => 6,
         }
     }
 }

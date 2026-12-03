@@ -8,6 +8,26 @@ fn single_distorted_c3d8_with_point_load_matches_ccx() {
 }
 
 #[test]
+fn single_distorted_c3d8r_with_point_load_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_single_cload");
+}
+
+#[test]
+fn c3d8r_pressure_on_warped_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_pressure_surface");
+}
+
+#[test]
+fn mixed_c3d8r_and_c3d8_mesh_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_mixed_gravity");
+}
+
+#[test]
+fn c3d8r_orthotropic_hourglass_uses_global_d1111_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_ortho_orientation");
+}
+
+#[test]
 fn c3d8_cantilever_matches_ccx() {
     common::assert_deck_matches_ccx("c3d8_cantilever");
 }
@@ -135,6 +155,36 @@ fn c3d15_under_tension_on_triangle_and_quad_faces_matches_ccx() {
 #[test]
 fn single_distorted_c3d15_under_gravity_matches_ccx() {
     common::assert_deck_matches_ccx("c3d15_grav");
+}
+
+#[test]
+fn c3d4_beam_under_point_loads_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d4_cload");
+}
+
+#[test]
+fn c3d4_beam_under_surface_and_element_face_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d4_pressure");
+}
+
+#[test]
+fn c3d4_beam_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d4_gravity");
+}
+
+#[test]
+fn c3d10_beam_with_curved_edges_under_point_loads_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d10_cload");
+}
+
+#[test]
+fn c3d10_beam_with_curved_edges_under_surface_and_element_face_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d10_pressure");
+}
+
+#[test]
+fn c3d10_beam_with_curved_edges_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d10_gravity");
 }
 
 #[test]

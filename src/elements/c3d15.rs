@@ -3,17 +3,18 @@
 //! 14(2-5) 15(3-6).
 
 use super::ElementStiffness;
-use super::face::{self, FaceShape, QUAD_GAUSS_2X2, TRI_GAUSS_3};
-use super::isoparametric::{self, Isoparametric, VolumePoint};
+use super::face::{self, QUAD_GAUSS_2X2, TRI_GAUSS_3};
+use super::isoparametric::{self, Point, Shape};
 use crate::material::ElasticityMatrix;
 
-/// gauss3d8: 3-point triangle rule (fastest) times 3-point Gauss in zeta.
-const POINTS: [VolumePoint; 9] = {
-    const A: f64 = 1.0 / 6.0;
-    const B: f64 = 2.0 / 3.0;
-    const G: f64 = 0.774_596_669_241_483_4;
-    const W1: f64 = 5.0 / 54.0;
-    const W2: f64 = 8.0 / 54.0;
+/// ccx gauss3d8 / weight3d8 literals: 3-point triangle rule (fastest) times 3-point Gauss
+/// in zeta.
+const RULE: [Point; 9] = {
+    const A: f64 = 0.166_666_666_666_667;
+    const B: f64 = 0.666_666_666_666_667;
+    const G: f64 = 0.774_596_669_241_483;
+    const W1: f64 = 0.092_592_592_592_593;
+    const W2: f64 = 0.148_148_148_148_148;
     [
         ([A, A, -G], W1),
         ([B, A, -G], W1),
@@ -27,11 +28,19 @@ const POINTS: [VolumePoint; 9] = {
     ]
 };
 
-const ELEMENT: Isoparametric = Isoparametric {
-    shape: shape_functions,
-    points: &POINTS,
-};
+struct Wedge15;
 
+impl Shape for Wedge15 {
+    fn values(&self, point: [f64; 3]) -> Vec<f64> {
+        shape_functions(point).0
+    }
+
+    fn derivatives(&self, point: [f64; 3]) -> Vec<[f64; 3]> {
+        shape_functions(point).1
+    }
+}
+
+/// shape15w.f: N and dN/d(xi, eta, zeta).
 fn shape_functions([xi, et, ze]: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
     let a = 1.0 - xi - et;
     let (zm, zp, zz) = (1.0 - ze, 1.0 + ze, 1.0 - ze * ze);
@@ -98,49 +107,61 @@ fn shape_functions([xi, et, ze]: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
 
 /// Face node tables (ccx e_c3d.f `ifacew`, 0-based), corners then midsides, ordered for an
 /// outward normal. Faces 1-2 are triangles, 3-5 quads.
-const FACES: [&[usize]; 5] = [
-    &[0, 2, 1, 8, 7, 6],
-    &[3, 4, 5, 9, 10, 11],
-    &[0, 1, 4, 3, 6, 13, 9, 12],
-    &[1, 2, 5, 4, 7, 14, 10, 13],
-    &[3, 5, 2, 0, 11, 14, 8, 12],
+const TRIANGLES: [[usize; 6]; 2] = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]];
+const QUADS: [[usize; 8]; 3] = [
+    [0, 1, 4, 3, 6, 13, 9, 12],
+    [1, 2, 5, 4, 7, 14, 10, 13],
+    [3, 5, 2, 0, 11, 14, 8, 12],
 ];
 
 pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementStiffness, String> {
-    ELEMENT.stiffness(coords, d)
+    isoparametric::stiffness(&Wedge15, &RULE, coords, d)
 }
 
 pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    ELEMENT.body_forces(coords, force_per_volume)
+    isoparametric::body_forces(&Wedge15, &RULE, coords, force_per_volume)
 }
 
 /// Engineering strains at the nine integration points, in gauss3d8 order.
 pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
-    ELEMENT.strains(coords, u)
+    isoparametric::strains(&Wedge15, &RULE, coords, u)
 }
 
 /// Triangular faces use the 3-point gauss2d5 rule, quad faces 2x2 gauss2d2.
 pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
-    let nodes = FACES[face - 1];
-    let (shape, points): (_, &[face::FacePoint]) = if face <= 2 {
-        (FaceShape::Tri6, &TRI_GAUSS_3)
+    let (nodes, face_forces): (&[usize], Vec<[f64; 3]>) = if face <= 2 {
+        let nodes = &TRIANGLES[face - 1];
+        let points = nodes.map(|n| coords[n]);
+        (
+            nodes,
+            face::tri6_pressure(&points, pressure, &TRI_GAUSS_3).to_vec(),
+        )
     } else {
-        (FaceShape::Quad8, &QUAD_GAUSS_2X2)
+        let nodes = &QUADS[face - 3];
+        let points = nodes.map(|n| coords[n]);
+        (
+            nodes,
+            face::quad8_pressure(&points, pressure, &QUAD_GAUSS_2X2).to_vec(),
+        )
     };
-    face::element_pressure_forces(coords, nodes, shape, pressure, points)
+    let mut forces = vec![0.0; 3 * coords.len()];
+    for (&node, force) in nodes.iter().zip(&face_forces) {
+        forces[3 * node..3 * node + 3].copy_from_slice(force);
+    }
+    forces
 }
 
 /// Midside nodes 7..15 as 0-based (corner, corner) pairs (extrapolate.f `nonei15`).
-pub const MIDSIDES: [(usize, usize); 9] = [
-    (0, 1),
-    (1, 2),
-    (2, 0),
-    (3, 4),
-    (4, 5),
-    (5, 3),
-    (0, 3),
-    (1, 4),
-    (2, 5),
+pub const MIDSIDE_EDGES: [[usize; 2]; 9] = [
+    [0, 1],
+    [1, 2],
+    [2, 0],
+    [3, 4],
+    [4, 5],
+    [5, 3],
+    [0, 3],
+    [1, 4],
+    [2, 5],
 ];
 
 /// ccx extrapolate.f `a9` (literal values, rows = corner nodes, columns = gauss3d8 points).
@@ -168,5 +189,15 @@ const EXTRAPOLATION: [[f64; 9]; 6] = [
 /// Integration-point tensors extrapolated to the corners; midside nodes get the mean of
 /// their edge corners.
 pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
-    isoparametric::extrapolate(&EXTRAPOLATION, &MIDSIDES, at_points)
+    let mut nodes: Vec<[f64; 6]> = EXTRAPOLATION
+        .iter()
+        .map(|weights| {
+            std::array::from_fn(|k| weights.iter().zip(at_points).map(|(w, p)| w * p[k]).sum())
+        })
+        .collect();
+    for [a, b] in MIDSIDE_EDGES {
+        let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
+        nodes.push(mean);
+    }
+    nodes
 }
