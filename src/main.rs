@@ -1,5 +1,7 @@
 //! ccx-rs: a Rust reimplementation of CalculiX (linear static, solid elements).
 //! Usage: `ccx-rs -i job` reads `job.inp` and writes `job.dat` and `job.frd`.
+//! `ccx-rs --check -i job` only reads the deck: exit 0 iff it is within the supported
+//! feature set (nothing is solved or written).
 
 mod analysis;
 mod constraints;
@@ -32,9 +34,13 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<()> {
-    let job = job_name(&args)?;
+    let (check_only, job) = parse_args(&args)?;
     let input_path = format!("{job}.inp");
     let deck = input::read_deck(&input_path)?;
+    if check_only {
+        println!(" {input_path}: all keywords, parameters and element types are supported");
+        return Ok(());
+    }
 
     let mut dat = String::new();
     let mut frd = frd::FrdWriter::new(&deck.model, &deck.heading);
@@ -56,10 +62,17 @@ fn write_file(path: &str, contents: &str) -> Result<()> {
     std::fs::write(path, contents).map_err(|e| Error::Io(format!("cannot write {path}: {e}")))
 }
 
-/// Accepts `-i job` or `-i job.inp`, like ccx.
-fn job_name(args: &[String]) -> Result<String> {
-    match args {
-        [flag, job] if flag == "-i" => Ok(job.strip_suffix(".inp").unwrap_or(job).to_string()),
-        _ => Err(Error::Io("usage: ccx-rs -i <jobname>".into())),
+/// Accepts `[--check] -i job` or `[--check] -i job.inp`, like ccx. Returns (check_only, job).
+fn parse_args(args: &[String]) -> Result<(bool, String)> {
+    let (check_only, rest) = match args {
+        [first, rest @ ..] if first == "--check" => (true, rest),
+        _ => (false, args),
+    };
+    match rest {
+        [flag, job] if flag == "-i" => Ok((
+            check_only,
+            job.strip_suffix(".inp").unwrap_or(job).to_string(),
+        )),
+        _ => Err(Error::Io("usage: ccx-rs [--check] -i <jobname>".into())),
     }
 }
