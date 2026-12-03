@@ -88,5 +88,6 @@ pub fn strains(
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D8R => vec![at_points[0]; 8],
     }
 }

@@ -23,6 +23,11 @@ fn mixed_c3d8r_and_c3d8_mesh_under_gravity_matches_ccx() {
 }
 
 #[test]
+fn c3d8r_orthotropic_hourglass_uses_global_d1111_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_ortho_orientation");
+}
+
+#[test]
 fn c3d8_cantilever_matches_ccx() {
     common::assert_deck_matches_ccx("c3d8_cantilever");
 }

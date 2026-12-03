@@ -5,7 +5,7 @@ use crate::constraints::{Affine, DofMap};
 use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Element, Model, Step};
+use crate::model::{Elastic, Element, Model, Step};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
@@ -155,17 +155,21 @@ fn element_error(element: &Element, message: String) -> Error {
     Error::Model(format!("element {}: {message}", element.id))
 }
 
-/// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material.
-fn hourglass_modulus(model: &Model, element: &Element) -> f64 {
+/// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material, else
+/// D1111 of the elasticity `d` in global axes.
+fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> f64 {
     let material = &model.materials[element.material.expect("validated section")];
-    material.elastic.expect("validated elastic").youngs_modulus
+    match material.elastic.as_ref().expect("validated elastic") {
+        Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
+        Elastic::Orthotropic(_) => d[0][0],
+    }
 }
 
 fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
     let d = element_elasticity(model, element);
     let coords = element_coords(model, element);
-    elements::stiffness(element.kind, &coords, &d, hourglass_modulus(model, element))
-        .map_err(|e| element_error(element, e))
+    let hourglass = hourglass_modulus(model, element, &d);
+    elements::stiffness(element.kind, &coords, &d, hourglass).map_err(|e| element_error(element, e))
 }
 
 fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f64> {
