@@ -86,3 +86,43 @@ fn node_and_element_print_requests_persist_independently_across_steps_like_ccx()
 fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
     common::assert_deck_matches_ccx("multistep_equation_prescribed");
 }
+
+#[test]
+fn single_distorted_c3d6_with_point_load_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_cload");
+}
+
+#[test]
+fn single_distorted_c3d6_with_pressure_on_warped_quad_face_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_pres");
+}
+
+#[test]
+fn c3d6_under_tension_on_triangle_and_quad_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_uni");
+}
+
+#[test]
+fn single_distorted_c3d6_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d6_grav");
+}
+
+#[test]
+fn single_distorted_c3d15_with_point_load_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_cload");
+}
+
+#[test]
+fn single_distorted_c3d15_with_pressure_on_warped_quad_face_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_pres");
+}
+
+#[test]
+fn c3d15_under_tension_on_triangle_and_quad_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_uni");
+}
+
+#[test]
+fn single_distorted_c3d15_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d15_grav");
+}
