@@ -4,6 +4,7 @@
 //! of a body force.
 
 mod c3d8;
+mod c3d8r;
 mod face;
 
 use crate::material::ElasticityMatrix;
@@ -28,13 +29,16 @@ impl ElementStiffness {
 }
 
 /// Fails with `Err(message)` on a degenerate (non-positive Jacobian) element.
+/// `hourglass_modulus` (ccx `stiff(1)`) scales C3D8R hourglass control; other types ignore it.
 pub fn stiffness(
     kind: ElementType,
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
+    hourglass_modulus: f64,
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+        ElementType::C3D8R => c3d8r::stiffness(coords, d, hourglass_modulus),
     }
 }
 
@@ -49,6 +53,7 @@ pub fn pressure_forces(
 ) -> Vec<f64> {
     match kind {
         ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+        ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
     }
 }
 
@@ -61,6 +66,7 @@ pub fn body_forces(
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
         ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
+        ElementType::C3D8R => c3d8r::body_forces(coords, force_per_volume),
     }
 }
 
@@ -73,5 +79,6 @@ pub fn strains(
 ) -> std::result::Result<Vec<[f64; 6]>, String> {
     match kind {
         ElementType::C3D8 => c3d8::strains(coords, u),
+        ElementType::C3D8R => c3d8r::strains(coords, u),
     }
 }

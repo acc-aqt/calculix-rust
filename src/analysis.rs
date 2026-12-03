@@ -150,9 +150,16 @@ fn element_error(element: &Element, message: String) -> Error {
     Error::Model(format!("element {}: {message}", element.id))
 }
 
+/// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material.
+fn hourglass_modulus(model: &Model, element: &Element) -> f64 {
+    let material = &model.materials[element.material.expect("validated section")];
+    material.elastic.expect("validated elastic").youngs_modulus
+}
+
 fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
     let d = element_elasticity(model, element);
-    elements::stiffness(element.kind, &element_coords(model, element), &d)
+    let coords = element_coords(model, element);
+    elements::stiffness(element.kind, &coords, &d, hourglass_modulus(model, element))
         .map_err(|e| element_error(element, e))
 }
 
