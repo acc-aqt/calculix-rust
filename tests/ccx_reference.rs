@@ -26,3 +26,8 @@ fn c3d8_pressure_by_surface_matches_ccx() {
 fn c3d8_gravity_matches_ccx() {
     common::assert_deck_matches_ccx("c3d8_gravity");
 }
+
+#[test]
+fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8_el_print_order");
+}

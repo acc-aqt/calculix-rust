@@ -1,6 +1,7 @@
 //! Element kernels. Each element type provides, in global coordinates with DOFs ordered
-//! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, and the consistent nodal
-//! forces of a face pressure and of a body force.
+//! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, its strains at the
+//! integration points in ccx order, and the consistent nodal forces of a face pressure and
+//! of a body force.
 
 mod c3d8;
 mod face;
@@ -60,5 +61,17 @@ pub fn body_forces(
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
         ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
+    }
+}
+
+/// Engineering strains (xx, yy, zz, xy, xz, yz) at each integration point, in ccx order,
+/// for node-major element displacements `u`.
+pub fn strains(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    u: &[f64],
+) -> std::result::Result<Vec<[f64; 6]>, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::strains(coords, u),
     }
 }

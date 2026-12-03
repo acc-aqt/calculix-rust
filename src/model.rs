@@ -97,6 +97,26 @@ pub struct NodePrint {
     pub totals: Totals,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementOutput {
+    Stress,
+    Strain,
+}
+
+#[derive(Debug, Clone)]
+pub struct ElementPrint {
+    pub set: String,
+    pub output: ElementOutput,
+}
+
+/// `.dat` print requests; ccx keeps node and element requests in one list (prlab) and
+/// writes them in that order.
+#[derive(Debug, Clone)]
+pub enum PrintRequest {
+    Node(NodePrint),
+    Element(ElementPrint),
+}
+
 #[derive(Debug, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
@@ -108,7 +128,7 @@ pub struct Step {
     pub pressures: BTreeMap<(ElementId, usize), f64>,
     /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).
     pub gravity: BTreeMap<ElementId, [f64; 3]>,
-    pub node_prints: Vec<NodePrint>,
+    pub prints: Vec<PrintRequest>,
 }
 
 #[derive(Debug)]

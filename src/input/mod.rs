@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Deck, Dof, Element, ElementId, ElementType, IsotropicElastic, Material, Model, NodeId,
-    NodeOutput, NodePrint, Step, Totals,
+    Deck, Dof, Element, ElementId, ElementOutput, ElementPrint, ElementType, IsotropicElastic,
+    Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
 };
 use cards::{Card, DataLine};
 
@@ -37,7 +37,7 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*SURFACE" => Some(3),
         "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(4),
         "*SOLIDSECTION" | "*BOUNDARY" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
-        | "*NODEPRINT" | "*ENDSTEP" => Some(5),
+        | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(5),
         _ => None,
     }
 }
@@ -72,6 +72,7 @@ impl DeckReader {
             "*CLOAD" => self.read_cload(card),
             "*DLOAD" => self.read_dload(card),
             "*NODEPRINT" => self.read_node_print(card),
+            "*ELPRINT" => self.read_element_print(card),
             "*ENDSTEP" => self.read_end_step(card),
             other => unreachable!("keyword {other} passed the support check"),
         }
@@ -465,16 +466,52 @@ impl DeckReader {
                         return Err(data.error(format!("unsupported *NODE PRINT output {other}")));
                     }
                 };
-                prints.push(NodePrint {
+                prints.push(PrintRequest::Node(NodePrint {
                     set: set.clone(),
                     output,
                     totals,
-                });
+                }));
             }
         }
         step_of(&mut self.open_step, card)?
             .step
-            .node_prints
+            .prints
+            .extend(prints);
+        Ok(())
+    }
+
+    fn read_element_print(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "GLOBAL"])?;
+        let set = card.required_param("ELSET")?.to_string();
+        if !self.model.element_sets.contains_key(&set) {
+            return Err(card.error(format!("element set {set} is not defined")));
+        }
+        // GLOBAL only matters for elements with an orientation, which are not supported yet.
+        if let Some(global) = card.param("GLOBAL")
+            && global != "YES"
+            && global != "NO"
+        {
+            return Err(card.error(format!("unsupported GLOBAL={global}")));
+        }
+        let mut prints = Vec::new();
+        for data in &card.data {
+            for label in data.fields.iter().filter(|f| !f.is_empty()) {
+                let output = match label.as_str() {
+                    "S" => ElementOutput::Stress,
+                    "E" => ElementOutput::Strain,
+                    other => {
+                        return Err(data.error(format!("unsupported *EL PRINT output {other}")));
+                    }
+                };
+                prints.push(PrintRequest::Element(ElementPrint {
+                    set: set.clone(),
+                    output,
+                }));
+            }
+        }
+        step_of(&mut self.open_step, card)?
+            .step
+            .prints
             .extend(prints);
         Ok(())
     }

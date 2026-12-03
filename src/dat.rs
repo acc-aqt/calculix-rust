@@ -1,9 +1,12 @@
-//! `.dat` writer reproducing ccx's Fortran-formatted output (printout.f, printoutnode.f).
+//! `.dat` writer reproducing ccx's Fortran-formatted output (printout.f, printoutnode.f,
+//! printoutint.f).
 
 use std::fmt::Write as _;
 
 use crate::analysis::StepResult;
-use crate::model::{Model, NodeOutput, NodePrint, Step, Totals};
+use crate::model::{
+    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, Step, Totals,
+};
 
 /// Appends one step's print output. Writes nothing for a step without print requests.
 pub fn write_step(
@@ -14,7 +17,7 @@ pub fn write_step(
     step: &Step,
     result: &StepResult,
 ) {
-    if step.node_prints.is_empty() {
+    if step.prints.is_empty() {
         return;
     }
     writeln!(
@@ -23,8 +26,43 @@ pub fn write_step(
     )
     .unwrap();
     writeln!(out, "                                INCREMENT {:>5}\n", 1).unwrap();
-    for request in &step.node_prints {
-        write_node_print(out, model, request, time, result);
+    for request in &step.prints {
+        match request {
+            PrintRequest::Node(request) => write_node_print(out, model, request, time, result),
+            PrintRequest::Element(request) => {
+                write_element_print(out, model, request, time, result);
+            }
+        }
+    }
+}
+
+fn write_element_print(
+    out: &mut String,
+    model: &Model,
+    request: &ElementPrint,
+    time: f64,
+    result: &StepResult,
+) {
+    let title = match request.output {
+        ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
+        ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
+    };
+    writeln!(
+        out,
+        "\n {title} for set {} and time {}\n",
+        request.set,
+        e14_7(time)
+    )
+    .unwrap();
+    for &id in &model.element_sets[&request.set] {
+        let points = &result.integration_points[model.element_index[&id]];
+        for (index, point) in points.iter().enumerate() {
+            let values = match request.output {
+                ElementOutput::Stress => &point.stress,
+                ElementOutput::Strain => &point.strain,
+            };
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(values)).unwrap();
+        }
     }
 }
 
