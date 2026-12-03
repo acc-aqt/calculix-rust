@@ -7,10 +7,11 @@ mod cards;
 mod loads;
 
 use crate::error::{Error, Result};
+use crate::material;
 use crate::model::{
-    Deck, Dof, Element, ElementId, ElementOutput, ElementPrint, ElementType, Equation,
+    Deck, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, Equation,
     EquationTerm, FileRequests, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    PrintRequest, Step, Totals,
+    Orientation, PrintRequest, Step, Totals,
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
@@ -97,6 +98,7 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*ELSET" => Some(30),
         "*SURFACE" => Some(40),
         "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(60),
+        "*ORIENTATION" => Some(70),
         "*AMPLITUDE" => Some(80),
         "*SOLIDSECTION" | "*BOUNDARY" | "*EQUATION" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
         | "*NODEPRINT" | "*ELPRINT" | "*NODEFILE" | "*ELFILE" | "*ENDSTEP" => Some(100),
@@ -143,6 +145,7 @@ impl DeckReader {
             "*MATERIAL" => self.read_material(card),
             "*ELASTIC" => self.read_elastic(card),
             "*DENSITY" => self.read_density(card),
+            "*ORIENTATION" => self.read_orientation(card),
             "*AMPLITUDE" => self.read_amplitude(card),
             "*SOLIDSECTION" => self.read_solid_section(card),
             "*BOUNDARY" => self.read_boundary(card),
@@ -254,6 +257,7 @@ impl DeckReader {
                 kind,
                 nodes,
                 material: None,
+                orientation: None,
             });
             if let Some(set) = &set {
                 self.model
@@ -412,31 +416,20 @@ impl DeckReader {
 
     fn read_elastic(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["TYPE"])?;
-        if let Some(kind) = card.param("TYPE")
-            && !kind.starts_with("ISO")
-        {
-            return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}")));
-        }
+        let elastic = match card.param("TYPE") {
+            None => read_isotropic(card)?,
+            Some(kind) if kind.starts_with("ISO") => read_isotropic(card)?,
+            Some("ORTHO") => Elastic::Orthotropic(read_nine_constants(card)?),
+            Some("ENGINEERINGCONSTANTS") => {
+                Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
+            }
+            Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
+        };
         let material = self
             .model
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*ELASTIC outside *MATERIAL"))?;
-        let [data] = card.data.as_slice() else {
-            return Err(card.error(
-                "*ELASTIC needs exactly one data line (temperature tables are unsupported)",
-            ));
-        };
-        let elastic = IsotropicElastic {
-            youngs_modulus: data.real(0)?,
-            poissons_ratio: data.real(1)?,
-        };
-        if elastic.youngs_modulus <= 0.0
-            || elastic.poissons_ratio >= 0.5
-            || elastic.poissons_ratio <= -1.0
-        {
-            return Err(data.error("invalid isotropic constants (need E > 0, -1 < nu < 0.5)"));
-        }
         material.elastic = Some(elastic);
         Ok(())
     }
@@ -460,9 +453,56 @@ impl DeckReader {
         Ok(())
     }
 
+    /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, then an
+    /// optional line `axis, angle` for an extra rotation about that local axis.
+    fn read_orientation(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME", "SYSTEM", "DEFINITION"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if let Some(system) = card.param("SYSTEM")
+            && !system.starts_with('R')
+        {
+            return Err(card.error(format!("unsupported *ORIENTATION SYSTEM={system}")));
+        }
+        if card.param("DEFINITION").is_some_and(|d| d != "COORDINATES") {
+            return Err(card.error("only DEFINITION=COORDINATES is supported"));
+        }
+        if self.model.orientations.iter().any(|o| o.name == name) {
+            return Err(card.error(format!("orientation {name} is defined twice")));
+        }
+        let (points, rotation) = match card.data.as_slice() {
+            [points] => (points, None),
+            [points, rotation] => (points, Some(rotation)),
+            _ => return Err(card.error("*ORIENTATION needs one or two data lines")),
+        };
+        let a = [points.real(0)?, points.real(1)?, points.real(2)?];
+        let b = [points.real(3)?, points.real(4)?, points.real(5)?];
+        let mut axes = material::rectangular_axes(a, b).ok_or_else(|| {
+            points.error("orientation points a and b must be non-zero and not parallel")
+        })?;
+        if let Some(line) = rotation {
+            let axis = line.int(0)?;
+            if !(1..=3).contains(&axis) {
+                return Err(line.error(format!("rotation axis must be 1, 2 or 3, got {axis}")));
+            }
+            axes = material::rotate_about_local_axis(&axes, axis as usize - 1, line.real(1)?);
+        }
+        self.model.orientations.push(Orientation { name, axes });
+        Ok(())
+    }
+
     fn read_solid_section(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "MATERIAL"])?;
+        card.check_params(&["ELSET", "MATERIAL", "ORIENTATION"])?;
         card.expect_no_data()?;
+        let orientation = match card.param("ORIENTATION") {
+            None => None,
+            Some(name) => Some(
+                self.model
+                    .orientations
+                    .iter()
+                    .position(|o| o.name == name)
+                    .ok_or_else(|| card.error(format!("orientation {name} is not defined")))?,
+            ),
+        };
         let set = card.required_param("ELSET")?;
         let material_name = card.required_param("MATERIAL")?;
         let material = self
@@ -477,8 +517,9 @@ impl DeckReader {
             .get(set)
             .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
         for id in ids {
-            let index = self.model.element_index[id];
-            self.model.elements[index].material = Some(material);
+            let element = &mut self.model.elements[self.model.element_index[id]];
+            element.material = Some(material);
+            element.orientation = orientation;
         }
         Ok(())
     }
@@ -802,13 +843,12 @@ impl DeckReader {
         if !self.model.element_sets.contains_key(&set) {
             return Err(card.error(format!("element set {set} is not defined")));
         }
-        // GLOBAL only matters for elements with an orientation, which are not supported yet.
-        if let Some(global) = card.param("GLOBAL")
-            && global != "YES"
-            && global != "NO"
-        {
-            return Err(card.error(format!("unsupported GLOBAL={global}")));
-        }
+        // ccx elprints.f defaults to the material axes of oriented elements.
+        let global = match card.param("GLOBAL") {
+            None | Some("NO") => false,
+            Some("YES") => true,
+            Some(other) => return Err(card.error(format!("unsupported GLOBAL={other}"))),
+        };
         let mut prints = Vec::new();
         for data in &card.data {
             for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -822,6 +862,7 @@ impl DeckReader {
                 prints.push(PrintRequest::Element(ElementPrint {
                     set: set.clone(),
                     output,
+                    global,
                 }));
             }
         }
@@ -1011,6 +1052,46 @@ fn gravity_direction(data: &DataLine) -> Result<[f64; 3]> {
         return Err(data.error("GRAV needs a non-zero direction"));
     }
     Ok(direction.map(|c| c / length))
+}
+
+/// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.
+fn read_isotropic(card: &Card) -> Result<Elastic> {
+    let [data] = card.data.as_slice() else {
+        return Err(
+            card.error("*ELASTIC needs exactly one data line (temperature tables are unsupported)")
+        );
+    };
+    let elastic = IsotropicElastic {
+        youngs_modulus: data.real(0)?,
+        poissons_ratio: data.real(1)?,
+    };
+    if elastic.youngs_modulus <= 0.0
+        || elastic.poissons_ratio >= 0.5
+        || elastic.poissons_ratio <= -1.0
+    {
+        return Err(data.error("invalid isotropic constants (need E > 0, -1 < nu < 0.5)"));
+    }
+    Ok(Elastic::Isotropic(elastic))
+}
+
+/// `*ELASTIC, TYPE=ORTHO | ENGINEERING CONSTANTS` (ccx elastics.f): eight constants on the
+/// first line, the ninth and an optional temperature on the second.
+fn read_nine_constants(card: &Card) -> Result<[f64; 9]> {
+    let [first, second] = card.data.as_slice() else {
+        return Err(card.error(
+            "*ELASTIC needs exactly two data lines for nine constants \
+             (temperature tables are unsupported)",
+        ));
+    };
+    if first.fields.len() > 8 || second.fields.len() > 2 {
+        return Err(first.error("expected 8 constants on the first line and the 9th on the next"));
+    }
+    let mut values = [0.0; 9];
+    for (index, value) in values[..8].iter_mut().enumerate() {
+        *value = first.real(index)?;
+    }
+    values[8] = second.real(0)?;
+    Ok(values)
 }
 
 /// `OP=NEW` (true) or `OP=MOD` (false, the default).
