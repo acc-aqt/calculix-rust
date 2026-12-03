@@ -8,12 +8,16 @@ pub type ElementId = usize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementType {
     C3D8,
+    C3D20,
+    C3D20R,
 }
 
 impl ElementType {
     pub fn from_label(label: &str) -> Option<Self> {
         match label {
             "C3D8" => Some(ElementType::C3D8),
+            "C3D20" => Some(ElementType::C3D20),
+            "C3D20R" => Some(ElementType::C3D20R),
             _ => None,
         }
     }
@@ -21,13 +25,14 @@ impl ElementType {
     pub fn node_count(self) -> usize {
         match self {
             ElementType::C3D8 => 8,
+            ElementType::C3D20 | ElementType::C3D20R => 20,
         }
     }
 
     /// Number of faces addressable by `Pn` / `Sn` labels (ccx face numbering).
     pub fn face_count(self) -> usize {
         match self {
-            ElementType::C3D8 => 6,
+            ElementType::C3D8 | ElementType::C3D20 | ElementType::C3D20R => 6,
         }
     }
 }

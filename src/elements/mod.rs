@@ -3,8 +3,12 @@
 //! integration points in ccx order, and the consistent nodal forces of a face pressure and
 //! of a body force.
 
+mod c3d20;
 mod c3d8;
 mod face;
+mod isoparametric;
+
+use c3d20::Integration;
 
 use crate::material::ElasticityMatrix;
 use crate::model::ElementType;
@@ -35,6 +39,8 @@ pub fn stiffness(
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+        ElementType::C3D20 => c3d20::stiffness(Integration::Full, coords, d),
+        ElementType::C3D20R => c3d20::stiffness(Integration::Reduced, coords, d),
     }
 }
 
@@ -49,6 +55,8 @@ pub fn pressure_forces(
 ) -> Vec<f64> {
     match kind {
         ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+        ElementType::C3D20 => c3d20::pressure_forces(Integration::Full, coords, face, pressure),
+        ElementType::C3D20R => c3d20::pressure_forces(Integration::Reduced, coords, face, pressure),
     }
 }
 
@@ -61,6 +69,8 @@ pub fn body_forces(
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
         ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
+        ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force_per_volume),
+        ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force_per_volume),
     }
 }
 
@@ -73,5 +83,7 @@ pub fn strains(
 ) -> std::result::Result<Vec<[f64; 6]>, String> {
     match kind {
         ElementType::C3D8 => c3d8::strains(coords, u),
+        ElementType::C3D20 => c3d20::strains(Integration::Full, coords, u),
+        ElementType::C3D20R => c3d20::strains(Integration::Reduced, coords, u),
     }
 }
