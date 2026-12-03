@@ -171,6 +171,35 @@ fn el_print_of_undefined_element_set_fails() {
 }
 
 #[test]
+fn solid_section_with_undefined_orientation_fails() {
+    let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=OR9")
+        + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(&common::run_deck("noori", &deck), &["OR9", "line 15"]);
+}
+
+#[test]
+fn cylindrical_orientation_is_rejected_as_unsupported() {
+    let deck =
+        format!("{MESH}*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("cyl", &deck), &["SYSTEM=C", "line 16"]);
+}
+
+#[test]
+fn anisotropic_elastic_is_rejected_as_unsupported() {
+    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=ANISO\n") + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(
+        &common::run_deck("aniso", &deck),
+        &["TYPE=ANISO", "line 13"],
+    );
+}
+
+#[test]
+fn parallel_orientation_points_fail() {
+    let deck = format!("{MESH}*ORIENTATION,NAME=BAD\n1,0,0,2,0,0\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("par", &deck), &["parallel", "line 17"]);
+}
+
+#[test]
 fn missing_input_file_fails() {
     let dir = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
