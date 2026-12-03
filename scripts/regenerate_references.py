@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Regenerate the stored ccx reference outputs used by `cargo test`.
+
+Runs the reference CalculiX binary on every tests/decks/*.inp (single-threaded, in a
+temp dir) and stores <name>.dat in tests/reference/, plus tests/reference/CCX_VERSION.
+
+Usage:  python3 scripts/regenerate_references.py [--ccx PATH]
+The ccx binary defaults to $CCX, else the calculix-bench micromamba env.
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DECKS = REPO / "tests" / "decks"
+REFERENCE = REPO / "tests" / "reference"
+DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
+EXPECTED_VERSION = "2.24"
+
+
+def ccx_version(ccx: str) -> str:
+    out = subprocess.run([ccx, "-v"], capture_output=True, text=True).stdout
+    match = re.search(r"Version\s+(\S+)", out)
+    if not match:
+        sys.exit(f"cannot determine ccx version from: {out!r}")
+    return match.group(1)
+
+
+def run_deck(ccx: str, deck: Path) -> None:
+    env = dict(os.environ, OMP_NUM_THREADS="1")
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(deck, tmp)
+        result = subprocess.run([ccx, "-i", deck.stem], cwd=tmp, env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            sys.exit(f"ccx failed on {deck.name} (exit {result.returncode}):\n{result.stdout}")
+        shutil.copy(Path(tmp) / f"{deck.stem}.dat", REFERENCE / f"{deck.stem}.dat")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--ccx", default=os.environ.get("CCX", str(DEFAULT_CCX)))
+    args = parser.parse_args()
+
+    version = ccx_version(args.ccx)
+    if version != EXPECTED_VERSION:
+        sys.exit(f"reference binary must be ccx {EXPECTED_VERSION}, found {version}")
+    REFERENCE.mkdir(parents=True, exist_ok=True)
+    decks = sorted(DECKS.glob("*.inp"))
+    for deck in decks:
+        run_deck(args.ccx, deck)
+        print(f"  {deck.name}")
+    (REFERENCE / "CCX_VERSION").write_text(f"CalculiX Version {version}\n")
+    print(f"regenerated {len(decks)} reference(s) with ccx {version}")
+
+
+if __name__ == "__main__":
+    main()

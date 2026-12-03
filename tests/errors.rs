@@ -1,0 +1,76 @@
+//! Error behaviour: bad or unsupported input must fail loudly with a non-zero exit.
+
+mod common;
+
+const MESH: &str = "\
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+";
+
+fn assert_fails_with(run: &common::JobRun, needles: &[&str]) {
+    assert!(
+        !run.succeeded(),
+        "expected failure, stdout:\n{}",
+        run.stdout
+    );
+    for needle in needles {
+        assert!(
+            run.stderr.contains(needle),
+            "stderr lacks {needle:?}:\n{}",
+            run.stderr
+        );
+    }
+}
+
+#[test]
+fn missing_boundary_conditions_report_a_singular_system() {
+    let deck =
+        format!("{MESH}*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n");
+    assert_fails_with(&common::run_deck("free", &deck), &["singular"]);
+}
+
+#[test]
+fn partially_supported_model_reports_a_singular_system() {
+    // Only z is held on the bottom face: x/y translation and z-rotation stay free.
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,3\n2,3\n3,3\n4,3\n*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("partial", &deck), &["singular"]);
+}
+
+#[test]
+fn unsupported_keyword_names_keyword_and_line() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*FOOBAR,X=1\n1.,2.\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("unknown", &deck), &["*FOOBAR", "line 18"]);
+}
+
+#[test]
+fn unsupported_element_type_names_type_and_line() {
+    let deck = MESH.replace("TYPE=C3D8,", "TYPE=S4,");
+    assert_fails_with(&common::run_deck("elem", &deck), &["S4", "line 10"]);
+}
+
+#[test]
+fn missing_input_file_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
+        .args(["-i", "nope"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("nope.inp"));
+}

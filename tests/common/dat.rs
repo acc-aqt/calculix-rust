@@ -1,0 +1,303 @@
+//! Strict reader for ccx `.dat` files and the spec's accuracy gate.
+//!
+//! The reader accepts only the exact ccx layout (blank lines, header templates, column
+//! widths), so a successful parse plus `compare` gives both structural and numeric equality.
+
+use std::fmt::Write as _;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatFile {
+    pub steps: Vec<DatStep>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatStep {
+    pub step: u32,
+    pub increment: u32,
+    pub blocks: Vec<DatBlock>,
+}
+
+/// One printed table, e.g. `displacements (vx,vy,vz)` for a set at a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatBlock {
+    pub kind: String,
+    pub set: String,
+    pub time: f64,
+    pub rows: Vec<DatRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatRow {
+    pub ids: Vec<i64>,
+    /// Width of the text before the first value column (encodes the id format).
+    pub prefix_width: usize,
+    pub values: Vec<f64>,
+    /// Verbatim text after the last value column (e.g. ` L` or an orientation name).
+    pub suffix: String,
+}
+
+impl DatFile {
+    pub fn block(&self, step: usize, kind: &str, set: &str) -> &DatBlock {
+        self.steps[step]
+            .blocks
+            .iter()
+            .find(|b| b.kind == kind && b.set == set)
+            .unwrap_or_else(|| panic!("no block '{kind}' for set {set} in step index {step}"))
+    }
+}
+
+const VALUE_WIDTH: usize = 14;
+
+pub fn parse(text: &str) -> Result<DatFile, String> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    let mut steps: Vec<DatStep> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        expect_blank(&lines, i)?;
+        i += 1;
+        let line = get(&lines, i)?;
+        if let Some(step) = parse_step_header(line) {
+            expect_blank(&lines, i + 1)?;
+            expect_blank(&lines, i + 2)?;
+            let increment = parse_increment(get(&lines, i + 3)?).ok_or_else(|| {
+                format!(
+                    "line {}: expected INCREMENT line, got {:?}",
+                    i + 4,
+                    lines[i + 3]
+                )
+            })?;
+            expect_blank(&lines, i + 4)?;
+            steps.push(DatStep {
+                step,
+                increment,
+                blocks: Vec::new(),
+            });
+            i += 5;
+            continue;
+        }
+        let (kind, set, time) =
+            parse_block_header(line).map_err(|e| format!("line {}: {e}", i + 1))?;
+        expect_blank(&lines, i + 1)?;
+        i += 2;
+        let mut rows = Vec::new();
+        while i < lines.len() && !lines[i].is_empty() {
+            rows.push(parse_row(lines[i]).map_err(|e| format!("line {}: {e}", i + 1))?);
+            i += 1;
+        }
+        let step = steps
+            .last_mut()
+            .ok_or("block before first S T E P header")?;
+        step.blocks.push(DatBlock {
+            kind,
+            set,
+            time,
+            rows,
+        });
+    }
+    Ok(DatFile { steps })
+}
+
+fn get<'a>(lines: &[&'a str], i: usize) -> Result<&'a str, String> {
+    lines
+        .get(i)
+        .copied()
+        .ok_or_else(|| format!("unexpected end of file at line {}", i + 1))
+}
+
+fn expect_blank(lines: &[&str], i: usize) -> Result<(), String> {
+    match get(lines, i)? {
+        "" => Ok(()),
+        other => Err(format!(
+            "line {}: expected blank line, got {other:?}",
+            i + 1
+        )),
+    }
+}
+
+fn parse_step_header(line: &str) -> Option<u32> {
+    let n: u32 = line
+        .strip_prefix("                        S T E P ")?
+        .trim()
+        .parse()
+        .ok()?;
+    (line == format!("                        S T E P {n:>7}")).then_some(n)
+}
+
+fn parse_increment(line: &str) -> Option<u32> {
+    let n: u32 = line
+        .strip_prefix("                                INCREMENT ")?
+        .trim()
+        .parse()
+        .ok()?;
+    (line == format!("                                INCREMENT {n:>5}")).then_some(n)
+}
+
+fn parse_block_header(line: &str) -> Result<(String, String, f64), String> {
+    let body = line
+        .strip_prefix(' ')
+        .ok_or("header must start with one blank")?;
+    let (kind, rest) = body
+        .split_once(" for set ")
+        .ok_or_else(|| format!("not a block header: {line:?}"))?;
+    let (set, time_text) = rest
+        .split_once(" and time ")
+        .ok_or_else(|| format!("no time in header: {line:?}"))?;
+    if time_text.len() != 14 {
+        return Err(format!("time field must be e14.7, got {time_text:?}"));
+    }
+    let time =
+        parse_fortran_real(time_text.trim()).ok_or_else(|| format!("bad time {time_text:?}"))?;
+    Ok((kind.to_string(), set.to_string(), time))
+}
+
+fn is_e13_6(token: &str) -> bool {
+    let unsigned = token.strip_prefix('-').unwrap_or(token);
+    let b = unsigned.as_bytes();
+    let mantissa_ok = b.len() >= 8
+        && b[0].is_ascii_digit()
+        && b[1] == b'.'
+        && b[2..8].iter().all(u8::is_ascii_digit);
+    let exponent = &unsigned[8.min(unsigned.len())..];
+    let exponent_ok = match exponent.strip_prefix('E') {
+        Some(e) => {
+            e.len() == 3
+                && (e.starts_with('+') || e.starts_with('-'))
+                && e[1..].bytes().all(|c| c.is_ascii_digit())
+        }
+        None => {
+            exponent.len() == 4
+                && (exponent.starts_with('+') || exponent.starts_with('-'))
+                && exponent[1..].bytes().all(|c| c.is_ascii_digit())
+        }
+    };
+    mantissa_ok && exponent_ok
+}
+
+fn parse_fortran_real(token: &str) -> Option<f64> {
+    if let Ok(v) = token.parse() {
+        return Some(v);
+    }
+    let split = token.rfind(['+', '-']).filter(|&p| p > 0)?;
+    format!("{}E{}", &token[..split], &token[split..])
+        .parse()
+        .ok()
+}
+
+fn parse_row(line: &str) -> Result<DatRow, String> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let n_ids = tokens
+        .iter()
+        .take_while(|t| t.parse::<i64>().is_ok())
+        .count();
+    let n_values = tokens[n_ids..].iter().take_while(|t| is_e13_6(t)).count();
+    if n_values == 0 {
+        return Err(format!("row without values: {line:?}"));
+    }
+    let ids = tokens[..n_ids].iter().map(|t| t.parse().unwrap()).collect();
+    let values_end = find_values_end(line, &tokens[..n_ids + n_values])?;
+    let prefix_width = values_end - VALUE_WIDTH * n_values;
+    let mut expected = String::new();
+    for token in &tokens[n_ids..n_ids + n_values] {
+        write!(expected, " {token:>13}").unwrap();
+    }
+    if line.get(prefix_width..values_end) != Some(expected.as_str()) {
+        return Err(format!("value columns are not (1x,e13.6): {line:?}"));
+    }
+    let values = tokens[n_ids..n_ids + n_values]
+        .iter()
+        .map(|t| parse_fortran_real(t).ok_or_else(|| format!("bad number {t:?}")))
+        .collect::<Result<_, _>>()?;
+    Ok(DatRow {
+        ids,
+        prefix_width,
+        values,
+        suffix: line[values_end..].to_string(),
+    })
+}
+
+fn find_values_end(line: &str, tokens: &[&str]) -> Result<usize, String> {
+    let mut pos = 0;
+    for token in tokens {
+        pos = line[pos..]
+            .find(token)
+            .map(|p| p + pos + token.len())
+            .ok_or("token not found")?;
+    }
+    Ok(pos)
+}
+
+/// Spec accuracy gate per block (field, set, step): `max|a-b| <= 1e-6 max|b| + 1e-12`,
+/// plus structural equality of steps, block headers, row ids, layout and suffixes.
+pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
+    if actual.steps.len() != reference.steps.len() {
+        return Err(format!(
+            "{} steps, reference has {}",
+            actual.steps.len(),
+            reference.steps.len()
+        ));
+    }
+    for (a, b) in actual.steps.iter().zip(&reference.steps) {
+        if (a.step, a.increment) != (b.step, b.increment) {
+            return Err(format!(
+                "step/increment {:?} vs reference {:?}",
+                (a.step, a.increment),
+                (b.step, b.increment)
+            ));
+        }
+        let headers = |s: &DatStep| {
+            s.blocks
+                .iter()
+                .map(|b| (b.kind.clone(), b.set.clone()))
+                .collect::<Vec<_>>()
+        };
+        if headers(a) != headers(b) {
+            return Err(format!(
+                "step {}: blocks {:?}\n reference {:?}",
+                a.step,
+                headers(a),
+                headers(b)
+            ));
+        }
+        for (ba, bb) in a.blocks.iter().zip(&b.blocks) {
+            compare_block(ba, bb)
+                .map_err(|e| format!("step {}, '{}' for set {}: {e}", a.step, bb.kind, bb.set))?;
+        }
+    }
+    Ok(())
+}
+
+fn compare_block(a: &DatBlock, b: &DatBlock) -> Result<(), String> {
+    if (a.time - b.time).abs() > 1e-6 * b.time.abs() + 1e-12 {
+        return Err(format!("time {} vs reference {}", a.time, b.time));
+    }
+    if a.rows.len() != b.rows.len() {
+        return Err(format!(
+            "{} rows, reference has {}",
+            a.rows.len(),
+            b.rows.len()
+        ));
+    }
+    let mut max_ref: f64 = 0.0;
+    let mut max_diff: f64 = 0.0;
+    for (ra, rb) in a.rows.iter().zip(&b.rows) {
+        if ra.ids != rb.ids
+            || ra.prefix_width != rb.prefix_width
+            || ra.suffix != rb.suffix
+            || ra.values.len() != rb.values.len()
+        {
+            return Err(format!("row layout differs: {ra:?}\n reference {rb:?}"));
+        }
+        for (va, vb) in ra.values.iter().zip(&rb.values) {
+            max_ref = max_ref.max(vb.abs());
+            max_diff = max_diff.max((va - vb).abs());
+        }
+    }
+    let tolerance = 1e-6 * max_ref + 1e-12;
+    if max_diff > tolerance {
+        return Err(format!("max|a-b| = {max_diff:e} exceeds {tolerance:e}"));
+    }
+    Ok(())
+}
