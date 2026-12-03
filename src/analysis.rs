@@ -59,10 +59,12 @@ pub fn solve_static_step(
         }
     }
 
-    for (&(node, dof), &value) in &step.concentrated_loads {
-        // Loads on inactive or prescribed DOFs have no effect, as in ccx.
-        for &(eq, coefficient) in &dofs.expansion(node, dof - 1).terms {
-            rhs[eq] += coefficient * value;
+    for (node, force) in external_forces(model, step)?.iter().enumerate() {
+        for (direction, &value) in force.iter().enumerate() {
+            // Loads on inactive or prescribed DOFs have no effect, as in ccx.
+            for &(eq, coefficient) in &dofs.expansion(node, direction).terms {
+                rhs[eq] += coefficient * value;
+            }
         }
     }
 
@@ -90,6 +92,45 @@ pub fn solve_static_step(
         forces,
         integration_points,
     })
+}
+
+/// Nodal external forces (concentrated loads plus element face and body loads), by node id.
+fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
+    let mut forces = vec![[0.0; 3]; model.nodes.len()];
+    for (&(node, dof), &value) in &step.concentrated_loads {
+        forces[node][dof - 1] += value;
+    }
+    for (&(id, face), &pressure) in &step.pressures {
+        let element = &model.elements[model.element_index[&id]];
+        let f = elements::pressure_forces(
+            element.kind,
+            &element_coords(model, element),
+            face,
+            pressure,
+        );
+        scatter(&mut forces, element, &f);
+    }
+    for (&id, &acceleration) in &step.gravity {
+        let element = &model.elements[model.element_index[&id]];
+        let material = &model.materials[element.material.expect("validated section")];
+        let density = material.density.expect("validated density");
+        let f = elements::body_forces(
+            element.kind,
+            &element_coords(model, element),
+            acceleration.map(|a| density * a),
+        )
+        .map_err(|e| Error::Model(format!("element {id}: {e}")))?;
+        scatter(&mut forces, element, &f);
+    }
+    Ok(forces)
+}
+
+fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
+    for (a, &node) in element.nodes.iter().enumerate() {
+        for direction in 0..3 {
+            forces[node][direction] += element_forces[3 * a + direction];
+        }
+    }
 }
 
 fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
@@ -150,12 +191,11 @@ fn internal_forces(model: &Model, displacements: &[[f64; 3]]) -> Result<Vec<[f64
     let mut forces = vec![[0.0; 3]; displacements.len()];
     for element in &model.elements {
         let k = element_stiffness(model, element)?;
-        let f = k.times(&element_displacements(element, displacements));
-        for (a, &node) in element.nodes.iter().enumerate() {
-            for direction in 0..3 {
-                forces[node][direction] += f[3 * a + direction];
-            }
-        }
+        scatter(
+            &mut forces,
+            element,
+            &k.times(&element_displacements(element, displacements)),
+        );
     }
     Ok(forces)
 }

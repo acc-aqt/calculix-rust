@@ -28,6 +28,26 @@ fn ccx_syntax_conventions_and_whitelisted_keywords_match_ccx() {
 }
 
 #[test]
+fn c3d8_pressure_by_element_and_element_set_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_pressure_elements");
+}
+
+#[test]
+fn c3d8_pressure_by_surface_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_pressure_surface");
+}
+
+#[test]
+fn c3d8_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_gravity");
+}
+
+#[test]
+fn dload_pressure_and_gravity_across_steps_with_op_new_and_amplitude_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_dload_multistep");
+}
+
+#[test]
 fn multistep_cload_and_boundary_persistence_and_op_new_match_ccx() {
     common::assert_deck_matches_ccx("multistep_op");
 }

@@ -8,11 +8,12 @@ mod loads;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Deck, Dof, Element, ElementOutput, ElementPrint, ElementType, Equation, EquationTerm,
-    IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
+    Deck, Dof, Element, ElementId, ElementOutput, ElementPrint, ElementType, Equation,
+    EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest,
+    Step, Totals,
 };
 use cards::{Card, DataLine};
-use loads::{Amplitude, Amplitudes, LoadDatabase};
+use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
 
 /// Reads the deck at `path`; it and all `*INCLUDE` files are opened relative to the working
 /// directory, as in ccx.
@@ -94,9 +95,10 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*ELEMENT" => Some(10),
         "*NSET" => Some(20),
         "*ELSET" => Some(30),
-        "*MATERIAL" | "*ELASTIC" => Some(60),
+        "*SURFACE" => Some(40),
+        "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(60),
         "*AMPLITUDE" => Some(80),
-        "*SOLIDSECTION" | "*BOUNDARY" | "*EQUATION" | "*STEP" | "*STATIC" | "*CLOAD"
+        "*SOLIDSECTION" | "*BOUNDARY" | "*EQUATION" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
         | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(100),
         _ => None,
     }
@@ -108,6 +110,7 @@ struct DeckReader {
     amplitudes: Amplitudes,
     /// Loads and BCs as currently defined; carried over from step to step.
     loads: LoadDatabase,
+    body_load_slots: BodyLoadSlots,
     /// Print requests in input order. The first `*NODE PRINT` (`*EL PRINT`) of a step
     /// replaces the node (element) requests; otherwise they carry over.
     prints: Vec<PrintRequest>,
@@ -131,8 +134,10 @@ impl DeckReader {
             "*ELEMENT" => self.read_elements(card),
             "*NSET" => self.read_set(card, SetKind::Node),
             "*ELSET" => self.read_set(card, SetKind::Element),
+            "*SURFACE" => self.read_surface(card),
             "*MATERIAL" => self.read_material(card),
             "*ELASTIC" => self.read_elastic(card),
+            "*DENSITY" => self.read_density(card),
             "*AMPLITUDE" => self.read_amplitude(card),
             "*SOLIDSECTION" => self.read_solid_section(card),
             "*BOUNDARY" => self.read_boundary(card),
@@ -140,6 +145,7 @@ impl DeckReader {
             "*STEP" => self.read_step(card),
             "*STATIC" => self.read_static(card),
             "*CLOAD" => self.read_cload(card),
+            "*DLOAD" => self.read_dload(card),
             "*NODEPRINT" => self.read_node_print(card),
             "*ELPRINT" => self.read_element_print(card),
             "*ENDSTEP" => self.read_end_step(card),
@@ -161,6 +167,16 @@ impl DeckReader {
             if self.model.materials[material].elastic.is_none() {
                 let name = &self.model.materials[material].name;
                 return Err(Error::Model(format!("material {name} has no *ELASTIC")));
+            }
+        }
+        for id in self.steps.iter().flat_map(|step| step.gravity.keys()) {
+            let element = &self.model.elements[self.model.element_index[id]];
+            let material = &self.model.materials[element.material.expect("checked above")];
+            if material.density.is_none() {
+                return Err(Error::Model(format!(
+                    "element {id} has a GRAV load but material {} has no *DENSITY",
+                    material.name
+                )));
             }
         }
         Ok(Deck {
@@ -347,6 +363,31 @@ impl DeckReader {
         }
     }
 
+    fn read_surface(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME", "TYPE"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if let Some(kind) = card.param("TYPE")
+            && kind != "ELEMENT"
+        {
+            return Err(card.error(format!("unsupported *SURFACE TYPE={kind}")));
+        }
+        let mut faces = Vec::new();
+        for data in &card.data {
+            let label = data.field(1);
+            let face = label
+                .strip_prefix('S')
+                .and_then(|digit| digit.parse::<usize>().ok())
+                .ok_or_else(|| data.error(format!("unsupported surface face label {label}")))?;
+            for id in self.target_elements(data)? {
+                self.check_face(data, id, face)?;
+                faces.push((id, face));
+            }
+        }
+        // A repeated *SURFACE with the same name extends it (ccx surfaces.f).
+        self.model.surfaces.entry(name).or_default().extend(faces);
+        Ok(())
+    }
+
     fn read_material(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME"])?;
         card.expect_no_data()?;
@@ -357,6 +398,7 @@ impl DeckReader {
         self.model.materials.push(Material {
             name,
             elastic: None,
+            density: None,
         });
         Ok(())
     }
@@ -389,6 +431,25 @@ impl DeckReader {
             return Err(data.error("invalid isotropic constants (need E > 0, -1 < nu < 0.5)"));
         }
         material.elastic = Some(elastic);
+        Ok(())
+    }
+
+    fn read_density(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*DENSITY outside *MATERIAL"))?;
+        let [data] = card.data.as_slice() else {
+            return Err(card.error(
+                "*DENSITY needs exactly one data line (temperature tables are unsupported)",
+            ));
+        };
+        if !data.field(1).is_empty() {
+            return Err(data.error("temperature-dependent density is not supported"));
+        }
+        material.density = Some(data.real(0)?);
         Ok(())
     }
 
@@ -626,6 +687,69 @@ impl DeckReader {
         Ok(())
     }
 
+    fn read_dload(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op_new = op_new(card)?;
+        let amplitude = self.amplitude_param(card)?;
+        let mut pressures = Vec::new();
+        let mut gravity = Vec::new();
+        for data in &card.data {
+            let label = data.field(1);
+            let magnitude = data.real(2)?;
+            if label == "GRAV" {
+                let direction = gravity_direction(data)?;
+                let elements = self.target_elements(data)?;
+                let slot = self
+                    .body_load_slots
+                    .slot(data.field(0), direction, elements);
+                gravity.push((slot, magnitude));
+                continue;
+            }
+            let face = label
+                .strip_prefix('P')
+                .map(|digit| digit.parse::<usize>().ok());
+            match (face, self.dload_target(data)?) {
+                (Some(Some(face)), DloadTarget::Elements(ids)) => {
+                    for id in ids {
+                        self.check_face(data, id, face)?;
+                        pressures.push(((id, face), magnitude));
+                    }
+                }
+                // On a surface the face comes from the surface; a digit after P is ignored (ccx dloads.f).
+                (Some(_), DloadTarget::Surface(faces)) => {
+                    pressures.extend(faces.into_iter().map(|key| (key, magnitude)));
+                }
+                _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
+            }
+        }
+        step_of(&mut self.open_step, card)?;
+        let loads = &mut self.loads;
+        let first_in_step = loads.pressures.register_card();
+        loads.gravity.register_card();
+        if first_in_step {
+            // OP=NEW on *DLOAD removes pressures and body loads alike (ccx dloads.f).
+            if op_new {
+                loads.pressures.clear();
+                loads.gravity.clear();
+            }
+        } else if op_new {
+            print_op_new_ignored("*DLOAD or *DSLOAD");
+        }
+        for (key, value) in pressures {
+            loads
+                .pressures
+                .define(key, value, amplitude.clone())
+                .map_err(|e| card.error(e))?;
+        }
+        for (slot, magnitude) in gravity {
+            loads
+                .gravity
+                .define(slot, magnitude, amplitude.clone())
+                .map_err(|e| card.error(e))?;
+        }
+        Ok(())
+    }
+
     fn read_node_print(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NSET", "TOTALS"])?;
         let set = card.required_param("NSET")?.to_string();
@@ -726,6 +850,16 @@ impl DeckReader {
                 step_time,
                 end_time,
             ),
+            pressures: loads
+                .pressures
+                .values_at_step_end(&self.amplitudes, step_time, end_time),
+            gravity: self
+                .body_load_slots
+                .accelerations(&loads.gravity.values_at_step_end(
+                    &self.amplitudes,
+                    step_time,
+                    end_time,
+                )),
             prints: self.prints.clone(),
         });
         self.loads
@@ -780,6 +914,61 @@ impl SetKind {
             SetKind::Element => "element",
         }
     }
+}
+
+impl DeckReader {
+    fn check_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
+        let kind = self.model.elements[self.model.element_index[&id]].kind;
+        if !(1..=kind.face_count()).contains(&face) {
+            return Err(data.error(format!("element {id} has no face {face}")));
+        }
+        Ok(())
+    }
+
+    /// Field 1 of a *DLOAD line: an element number, an element set name or, failing
+    /// that, a surface name (ccx dloads.f).
+    fn dload_target(&self, data: &DataLine) -> Result<DloadTarget> {
+        let field = data.field(0);
+        if field.parse::<usize>().is_ok() || self.model.element_sets.contains_key(field) {
+            return self.target_elements(data).map(DloadTarget::Elements);
+        }
+        self.model
+            .surfaces
+            .get(field)
+            .map(|faces| DloadTarget::Surface(faces.clone()))
+            .ok_or_else(|| data.error(format!("element set or surface {field} is not defined")))
+    }
+
+    /// Field 1 of an element-load line: an element number, or else an element set name.
+    fn target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+        let field = data.field(0);
+        if let Ok(id) = field.parse::<usize>() {
+            if !self.model.element_index.contains_key(&id) {
+                return Err(data.error(format!("element {id} is not defined")));
+            }
+            return Ok(vec![id]);
+        }
+        self.model
+            .element_sets
+            .get(field)
+            .cloned()
+            .ok_or_else(|| data.error(format!("element set {field} is not defined")))
+    }
+}
+
+enum DloadTarget {
+    Elements(Vec<ElementId>),
+    Surface(Vec<(ElementId, usize)>),
+}
+
+/// Unit gravity direction from fields 4-6 of a GRAV line (ccx bodyadd.f normalises it).
+fn gravity_direction(data: &DataLine) -> Result<[f64; 3]> {
+    let direction = [data.real(3)?, data.real(4)?, data.real(5)?];
+    let length = direction.iter().map(|c| c * c).sum::<f64>().sqrt();
+    if length == 0.0 {
+        return Err(data.error("GRAV needs a non-zero direction"));
+    }
+    Ok(direction.map(|c| c / length))
 }
 
 /// `OP=NEW` (true) or `OP=MOD` (false, the default).

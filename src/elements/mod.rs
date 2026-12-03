@@ -1,8 +1,10 @@
-//! Element kernels. Each element type provides its stiffness matrix in global
-//! coordinates, with DOFs ordered node-major (u1x, u1y, u1z, u2x, ...), and its strains at
-//! the integration points in ccx order.
+//! Element kernels. Each element type provides, in global coordinates with DOFs ordered
+//! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, its strains at the
+//! integration points in ccx order, and the consistent nodal forces of a face pressure and
+//! of a body force.
 
 mod c3d8;
+mod face;
 
 use crate::material::ElasticityMatrix;
 use crate::model::ElementType;
@@ -33,6 +35,32 @@ pub fn stiffness(
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+    }
+}
+
+/// Consistent nodal forces (node-major, `3 * nodes`) of a uniform `pressure` on `face`
+/// (1-based ccx face number, checked against `ElementType::face_count` by the reader).
+/// Positive pressure pushes into the element; undeformed geometry.
+pub fn pressure_forces(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    face: usize,
+    pressure: f64,
+) -> Vec<f64> {
+    match kind {
+        ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+    }
+}
+
+/// Consistent nodal forces (node-major, `3 * nodes`) of a uniform body force per unit
+/// volume (e.g. density times gravitational acceleration), integrated over the stiffness rule.
+pub fn body_forces(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    force_per_volume: [f64; 3],
+) -> std::result::Result<Vec<f64>, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
     }
 }
 
