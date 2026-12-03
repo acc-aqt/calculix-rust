@@ -28,6 +28,16 @@ fn amplitude_scaled_loads_and_prescribed_displacements_match_ccx() {
 }
 
 #[test]
+fn blocks_tied_by_equations_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_equation_tie");
+}
+
+#[test]
+fn face_coupled_to_reference_node_by_equations_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_equation_coupling");
+}
+
+#[test]
 fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
     common::assert_deck_matches_ccx("c3d8_el_print_order");
 }
@@ -35,4 +45,9 @@ fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
 #[test]
 fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
     common::assert_deck_matches_ccx("multistep_print_persistence");
+}
+
+#[test]
+fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_equation_prescribed");
 }
