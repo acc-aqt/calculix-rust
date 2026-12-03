@@ -66,11 +66,7 @@ pub const QUAD_GAUSS_3X3: [FacePoint; 9] = {
 
 /// Nodal forces on an 8-node serendipity quad face (shape8q.f: corners 1-4, then midsides
 /// 5(1-2) 6(2-3) 7(3-4) 8(4-1)): `f_a = -N_a p (t_xi x t_eta) w` summed over `points`.
-pub fn quad8_pressure(
-    nodes: &[[f64; 3]; 8],
-    pressure: f64,
-    points: &[FacePoint],
-) -> [[f64; 3]; 8] {
+pub fn quad8_pressure(nodes: &[[f64; 3]; 8], pressure: f64, points: &[FacePoint]) -> [[f64; 3]; 8] {
     let mut forces = [[0.0; 3]; 8];
     for &([xi, eta], weight) in points {
         let (shape, derivatives) = quad8_shape(xi, eta);

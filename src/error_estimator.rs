@@ -6,6 +6,7 @@
 //! elements) and converted into a stress error in percent by a per-element-type heuristic.
 
 use crate::analysis::StepResult;
+use crate::elements;
 use crate::model::{ElementType, Model};
 
 /// Estimated stress error in percent, indexed by node id (zero for unused nodes).
@@ -24,12 +25,18 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
             error[node] = error[node].max(estimate);
         }
     }
+    for element in &model.elements {
+        for &[midside, a, b] in elements::midside_nodes(element.kind) {
+            let (a, b) = (element.nodes[a], element.nodes[b]);
+            error[element.nodes[midside]] = (error[a] + error[b]) / 2.0;
+        }
+    }
     error
 }
 
 fn vertex_count(kind: ElementType) -> usize {
     match kind {
-        ElementType::C3D8 => 8,
+        ElementType::C3D8 | ElementType::C3D20 | ElementType::C3D20R => 8,
     }
 }
 
@@ -41,6 +48,20 @@ fn error_percent(kind: ElementType, spread: f64) -> f64 {
                 31.847 * spread
             } else {
                 85.324 * spread - 8.396
+            }
+        }
+        ElementType::C3D20 => {
+            if spread <= 0.26 {
+                5.115 * spread
+            } else {
+                27.792 * spread - 5.895
+            }
+        }
+        ElementType::C3D20R => {
+            if spread <= 0.18 {
+                20.278 * spread
+            } else {
+                74.318 * spread - 9.727
             }
         }
     }

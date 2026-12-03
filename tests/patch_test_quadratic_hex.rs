@@ -33,11 +33,7 @@ enum Edges {
 
 /// Position of a grid point as the mean of the (possibly moved) corners of its edge.
 fn midpoint(index: [usize; 3], moved: &BTreeMap<[usize; 3], [f64; 3]>) -> [f64; 3] {
-    let corner = |index: [usize; 3]| {
-        *moved
-            .get(&index)
-            .unwrap_or(&index.map(|n| n as f64 * 0.25))
-    };
+    let corner = |index: [usize; 3]| *moved.get(&index).unwrap_or(&index.map(|n| n as f64 * 0.25));
     match index.iter().position(|&n| n % 2 == 1) {
         None => corner(index),
         Some(d) => {
@@ -149,7 +145,13 @@ fn patch_deck(kind: &str, nu: f64, coords: &BTreeMap<usize, [f64; 3]>) -> String
                     .iter()
                     .map(|&[a, b, c]| node_id([2 * i + a, 2 * j + b, 2 * k + c]).to_string())
                     .collect();
-                writeln!(deck, "{id},{}\n{}", nodes[..15].join(","), nodes[15..].join(",")).unwrap();
+                writeln!(
+                    deck,
+                    "{id},{}\n{}",
+                    nodes[..15].join(","),
+                    nodes[15..].join(",")
+                )
+                .unwrap();
                 if i == 1 {
                     loaded.push(id);
                 }

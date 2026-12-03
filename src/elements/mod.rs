@@ -93,5 +93,16 @@ pub fn strains(
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D20 => c3d20::extrapolate(Integration::Full, at_points),
+        ElementType::C3D20R => c3d20::extrapolate(Integration::Reduced, at_points),
+    }
+}
+
+/// Midside nodes of a quadratic element as `[midside, corner, corner]` (0-based local
+/// indices); empty for linear elements.
+pub fn midside_nodes(kind: ElementType) -> &'static [[usize; 3]] {
+    match kind {
+        ElementType::C3D8 => &[],
+        ElementType::C3D20 | ElementType::C3D20R => &c3d20::MIDSIDE_EDGES,
     }
 }
