@@ -106,3 +106,18 @@ fn frd_mesh_blocks_sort_by_number_skip_orphan_nodes_and_number_materials_like_cc
 fn frd_requests_persist_across_steps_and_blocks_are_numbered_per_file_like_ccx() {
     common::assert_deck_matches_ccx("multistep_file_requests");
 }
+
+#[test]
+fn rectangular_transform_with_local_spcs_loads_and_output_matches_ccx() {
+    common::assert_deck_matches_ccx("transform_rectangular");
+}
+
+#[test]
+fn cylindrical_transform_with_nodes_on_the_axis_matches_ccx() {
+    common::assert_deck_matches_ccx("transform_cylindrical");
+}
+
+#[test]
+fn transform_combined_with_equations_matches_ccx() {
+    common::assert_deck_matches_ccx("transform_equation");
+}

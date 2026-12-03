@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use crate::analysis::StepResult;
 use crate::material;
 use crate::model::{
-    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, Step, Totals,
+    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, Step, Totals, to_local,
 };
 
 /// Appends one step's print output. Writes nothing for a step without print requests.
@@ -102,7 +102,13 @@ fn write_node_print(
     if print_rows {
         writeln!(out, "\n {title} for set {} and time {time}\n", request.set).unwrap();
         for &node in nodes {
-            writeln!(out, "{node:>10}{}", e13_6_columns(&values[node])).unwrap();
+            // printoutnode.f: transformed nodes in local axes, marked `1x,a1` "L".
+            let local = model.local_axes(node).filter(|_| !request.global);
+            let (row, suffix) = match local {
+                Some(axes) => (to_local(&axes, values[node]), " L"),
+                None => (values[node], ""),
+            };
+            writeln!(out, "{node:>10}{}{suffix}", e13_6_columns(&row)).unwrap();
         }
     }
     if request.output == NodeOutput::ReactionForce && request.totals != Totals::No {

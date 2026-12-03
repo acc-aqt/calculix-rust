@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use crate::analysis::{IntegrationPointResult, StepResult};
 use crate::elements;
 use crate::error_estimator;
-use crate::model::{ElementType, Model, Step};
+use crate::model::{ElementType, Model, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -48,7 +48,8 @@ impl FrdWriter {
     ) {
         let files = step.files;
         if files.displacement {
-            self.write_vector_block(step_number, time, "DISP", 'D', &result.displacements);
+            let values = output_axes(model, &result.displacements, files.displacement_local);
+            self.write_vector_block(step_number, time, "DISP", 'D', &values);
         }
         if files.stress {
             let stress = nodal_average(model, result, |p| p.stress);
@@ -59,7 +60,8 @@ impl FrdWriter {
             self.write_tensor_block(step_number, time, "TOSTRAIN", 'E', &strain);
         }
         if files.reaction_force {
-            self.write_vector_block(step_number, time, "FORC", 'F', &result.forces);
+            let values = output_axes(model, &result.forces, files.reaction_force_local);
+            self.write_vector_block(step_number, time, "FORC", 'F', &values);
         }
         if files.stress {
             let error = error_estimator::stress_error(model, result);
@@ -242,6 +244,21 @@ impl FrdWriter {
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
 /// a node gets the plain mean over the elements containing it. Indexed by node id.
+/// Nodal vectors as written: global, or with `local` (`GLOBAL=NO`) transformed nodes in their
+/// local axes (frdvector.c).
+fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]> {
+    values
+        .iter()
+        .enumerate()
+        .map(
+            |(node, &value)| match model.local_axes(node).filter(|_| local) {
+                Some(axes) => to_local(&axes, value),
+                None => value,
+            },
+        )
+        .collect()
+}
+
 fn nodal_average(
     model: &Model,
     result: &StepResult,
