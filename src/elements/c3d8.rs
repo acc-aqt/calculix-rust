@@ -138,3 +138,32 @@ pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> 
         })
         .collect()
 }
+
+/// ccx extrapolate.f `a8` (literal rounded values), rows = nodes, columns = integration
+/// points in gauss3d2 order.
+const EXTRAPOLATION: [[f64; 8]; NODES] = [
+    [2.549, -0.683, -0.683, 0.183, -0.683, 0.183, 0.183, -0.04904],
+    [-0.683, 2.549, 0.183, -0.683, 0.183, -0.683, -0.04904, 0.183],
+    [0.183, -0.683, -0.683, 2.549, -0.04904, 0.183, 0.183, -0.683],
+    [-0.683, 0.183, 2.549, -0.683, 0.183, -0.04904, -0.683, 0.183],
+    [-0.683, 0.183, 0.183, -0.04904, 2.549, -0.683, -0.683, 0.183],
+    [0.183, -0.683, -0.04904, 0.183, -0.683, 2.549, 0.183, -0.683],
+    [-0.04904, 0.183, 0.183, -0.683, 0.183, -0.683, -0.683, 2.549],
+    [0.183, -0.04904, -0.683, 0.183, -0.683, 0.183, 2.549, -0.683],
+];
+
+/// Integration-point tensors extrapolated to the nodes.
+pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    EXTRAPOLATION
+        .iter()
+        .map(|weights| {
+            let mut value = [0.0; 6];
+            for (weight, point) in weights.iter().zip(at_points) {
+                for (v, p) in value.iter_mut().zip(point) {
+                    *v += weight * p;
+                }
+            }
+            value
+        })
+        .collect()
+}

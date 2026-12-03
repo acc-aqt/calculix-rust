@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod dat;
+pub mod frd;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +28,21 @@ impl JobRun {
                 self.stderr
             )
         })
+    }
+
+    pub fn frd_text(&self) -> String {
+        let path = self.dir.path().join(format!("{}.frd", self.job));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "cannot read {}: {e}\nstderr:\n{}",
+                path.display(),
+                self.stderr
+            )
+        })
+    }
+
+    pub fn frd(&self) -> frd::FrdFile {
+        frd::parse(&self.frd_text()).unwrap_or_else(|e| panic!("ccx-rs .frd is malformed: {e}"))
     }
 
     pub fn dat(&self) -> dat::DatFile {
@@ -56,8 +72,8 @@ pub fn run_deck(job: &str, deck: &str) -> JobRun {
     }
 }
 
-/// Runs `tests/decks/<name>.inp` and compares its .dat against `tests/reference/<name>.dat`
-/// (ccx 2.24 output) with the spec's accuracy gate.
+/// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
+/// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
 pub fn assert_deck_matches_ccx(name: &str) {
     let deck =
         std::fs::read_to_string(repo_path(&format!("tests/decks/{name}.inp"))).expect("read deck");
@@ -73,5 +89,11 @@ pub fn assert_deck_matches_ccx(name: &str) {
     );
     if let Err(e) = dat::compare(&run.dat(), &reference) {
         panic!("{name}: .dat differs from ccx 2.24 reference: {e}");
+    }
+    let reference_frd = std::fs::read_to_string(repo_path(&format!("tests/reference/{name}.frd")))
+        .expect("read reference .frd (regenerate with scripts/regenerate_references.py)");
+    let reference_frd = frd::parse(&reference_frd).expect("reference .frd is malformed");
+    if let Err(e) = frd::compare(&run.frd(), &reference_frd) {
+        panic!("{name}: .frd differs from ccx 2.24 reference: {e}");
     }
 }

@@ -1,6 +1,6 @@
 //! Element kernels. Each element type provides its stiffness matrix in global
 //! coordinates, with DOFs ordered node-major (u1x, u1y, u1z, u2x, ...), and its strains at
-//! the integration points in ccx order.
+//! the integration points in ccx order, and their extrapolation to the nodes.
 
 mod c3d8;
 
@@ -45,5 +45,13 @@ pub fn strains(
 ) -> std::result::Result<Vec<[f64; 6]>, String> {
     match kind {
         ElementType::C3D8 => c3d8::strains(coords, u),
+    }
+}
+
+/// Tensors given at the integration points (ccx order) extrapolated to the element nodes
+/// exactly as ccx extrapolate.f does (before nodal averaging).
+pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    match kind {
+        ElementType::C3D8 => c3d8::extrapolate(at_points),
     }
 }

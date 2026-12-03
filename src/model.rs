@@ -107,6 +107,20 @@ pub enum PrintRequest {
     Element(ElementPrint),
 }
 
+/// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
+/// TOSTRAIN, FORC, ERROR), independent of the request order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileRequests {
+    /// `*NODE FILE` U.
+    pub displacement: bool,
+    /// `*NODE FILE` RF.
+    pub reaction_force: bool,
+    /// `*EL FILE` S; also requests the stress error estimate (ERROR block), as in ccx.
+    pub stress: bool,
+    /// `*EL FILE` E.
+    pub strain: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
@@ -116,6 +130,7 @@ pub struct Step {
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     pub prints: Vec<PrintRequest>,
+    pub files: FileRequests,
 }
 
 #[derive(Debug)]

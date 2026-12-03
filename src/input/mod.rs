@@ -6,8 +6,8 @@ mod loads;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Deck, Dof, Element, ElementOutput, ElementPrint, ElementType, IsotropicElastic, Material,
-    Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
+    Deck, Dof, Element, ElementOutput, ElementPrint, ElementType, FileRequests, IsotropicElastic,
+    Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, LoadDatabase};
@@ -37,7 +37,7 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*MATERIAL" | "*ELASTIC" => Some(3),
         "*AMPLITUDE" => Some(4),
         "*SOLIDSECTION" | "*BOUNDARY" | "*STEP" | "*STATIC" | "*CLOAD" | "*NODEPRINT"
-        | "*ELPRINT" | "*ENDSTEP" => Some(5),
+        | "*ELPRINT" | "*NODEFILE" | "*ELFILE" | "*ENDSTEP" => Some(5),
         _ => None,
     }
 }
@@ -51,6 +51,9 @@ struct DeckReader {
     /// Print requests in input order. The first `*NODE PRINT` (`*EL PRINT`) of a step
     /// replaces the node (element) requests; otherwise they carry over.
     prints: Vec<PrintRequest>,
+    /// `.frd` requests; the first `*NODE FILE` (`*EL FILE`) of a step replaces the node
+    /// (element) requests, otherwise they carry over.
+    files: FileRequests,
     /// Sum of the periods of the finished steps.
     total_time: f64,
     steps: Vec<Step>,
@@ -62,6 +65,8 @@ struct OpenStep {
     has_procedure: bool,
     node_print_seen: bool,
     element_print_seen: bool,
+    node_file_seen: bool,
+    element_file_seen: bool,
 }
 
 impl DeckReader {
@@ -80,6 +85,8 @@ impl DeckReader {
             "*CLOAD" => self.read_cload(card),
             "*NODEPRINT" => self.read_node_print(card),
             "*ELPRINT" => self.read_element_print(card),
+            "*NODEFILE" => self.read_node_file(card),
+            "*ELFILE" => self.read_element_file(card),
             "*ENDSTEP" => self.read_end_step(card),
             other => unreachable!("keyword {other} passed the support check"),
         }
@@ -355,6 +362,8 @@ impl DeckReader {
             has_procedure: false,
             node_print_seen: false,
             element_print_seen: false,
+            node_file_seen: false,
+            element_file_seen: false,
         });
         Ok(())
     }
@@ -478,6 +487,38 @@ impl DeckReader {
         Ok(())
     }
 
+    fn read_node_file(&mut self, card: &Card) -> Result<()> {
+        let labels = file_labels(card, &["U", "RF"])?;
+        let open = step_of(&mut self.open_step, card)?;
+        if !std::mem::replace(&mut open.node_file_seen, true) {
+            self.files.displacement = false;
+            self.files.reaction_force = false;
+        }
+        for label in labels {
+            match label.as_str() {
+                "U" => self.files.displacement = true,
+                _ => self.files.reaction_force = true,
+            }
+        }
+        Ok(())
+    }
+
+    fn read_element_file(&mut self, card: &Card) -> Result<()> {
+        let labels = file_labels(card, &["S", "E"])?;
+        let open = step_of(&mut self.open_step, card)?;
+        if !std::mem::replace(&mut open.element_file_seen, true) {
+            self.files.stress = false;
+            self.files.strain = false;
+        }
+        for label in labels {
+            match label.as_str() {
+                "S" => self.files.stress = true,
+                _ => self.files.strain = true,
+            }
+        }
+        Ok(())
+    }
+
     fn read_end_step(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
         card.expect_no_data()?;
@@ -504,6 +545,7 @@ impl DeckReader {
                 end_time,
             ),
             prints: self.prints.clone(),
+            files: self.files,
         });
         self.loads
             .freeze_step_amplitudes(&self.amplitudes, step_time);
@@ -552,6 +594,28 @@ fn print_op_new_ignored(keyword: &str) {
         " *INFO reading {keyword}: OP=NEW only makes sense\n       on the first {keyword} card \
          within a step.\n       No further action is taken.\n"
     );
+}
+
+/// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`.
+fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
+    card.check_params(&["GLOBAL"])?;
+    // GLOBAL only matters with *TRANSFORM or orientations, which are not supported yet.
+    if let Some(global) = card.param("GLOBAL")
+        && global != "YES"
+        && global != "NO"
+    {
+        return Err(card.error(format!("unsupported GLOBAL={global}")));
+    }
+    let mut labels = Vec::new();
+    for data in &card.data {
+        for label in data.fields.iter().filter(|f| !f.is_empty()) {
+            if !supported.contains(&label.as_str()) {
+                return Err(data.error(format!("unsupported {} output {label}", card.keyword)));
+            }
+            labels.push(label.clone());
+        }
+    }
+    Ok(labels)
 }
 
 fn step_of<'a>(open_step: &'a mut Option<OpenStep>, card: &Card) -> Result<&'a mut OpenStep> {
