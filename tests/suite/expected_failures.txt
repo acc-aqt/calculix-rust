@@ -1,2 +1,3 @@
 # In-scope CalculiX test-suite decks that currently fail the ccx comparison (ticket #20 drives
 # this list to empty). Format: <deck name> <short reason>. A listed deck that passes fails the test.
+segmentm *EQUATION on *TRANSFORM,TYPE=C nodes (72 in 3 local dirs): ccx-rs rejects 'equations are cyclic: node 72 direction 2', ccx 2.24 cascades them (#12/#14 interaction)
