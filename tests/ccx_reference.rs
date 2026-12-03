@@ -28,6 +28,11 @@ fn c3d8_gravity_matches_ccx() {
 }
 
 #[test]
+fn dload_pressure_and_gravity_across_steps_with_op_new_and_amplitude_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_dload_multistep");
+}
+
+#[test]
 fn multistep_cload_and_boundary_persistence_and_op_new_match_ccx() {
     common::assert_deck_matches_ccx("multistep_op");
 }

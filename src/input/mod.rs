@@ -509,7 +509,7 @@ impl DeckReader {
                 loads.gravity.clear();
             }
         } else if op_new {
-            print_op_new_ignored("*DLOAD");
+            print_op_new_ignored("*DLOAD or *DSLOAD");
         }
         for (key, value) in pressures {
             loads
