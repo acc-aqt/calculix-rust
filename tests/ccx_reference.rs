@@ -13,6 +13,21 @@ fn c3d8_cantilever_matches_ccx() {
 }
 
 #[test]
+fn node_and_element_sets_with_generate_and_set_references_match_ccx() {
+    common::assert_deck_matches_ccx("parser_sets");
+}
+
+#[test]
+fn nested_includes_match_ccx() {
+    common::assert_deck_matches_ccx("parser_include");
+}
+
+#[test]
+fn ccx_syntax_conventions_and_whitelisted_keywords_match_ccx() {
+    common::assert_deck_matches_ccx("parser_syntax");
+}
+
+#[test]
 fn multistep_cload_and_boundary_persistence_and_op_new_match_ccx() {
     common::assert_deck_matches_ccx("multistep_op");
 }

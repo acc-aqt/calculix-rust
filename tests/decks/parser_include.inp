@@ -1,0 +1,28 @@
+** parser_sets.inp split over nested *INCLUDE files. ccx opens include files relative to its
+** working directory (not the including file), so nested paths carry the directory prefix.
+** The first include holds only data lines, which continue the *NODE card.
+*NSET,NSET=G,GENERATE
+9,12
+*NODE,NSET=ALL
+*INCLUDE,INPUT=parser_include/nodes.inp
+14,9,9,9
+*INCLUDE,INPUT="parser_include/mesh.inp"
+*NSET,NSET=FIX
+1
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EREF,MATERIAL=STEEL
+*STEP
+*STATIC
+*CLOAD
+G,3,-10.
+*NODE PRINT,NSET=BOTH
+U
+*NODE PRINT,NSET=ODD
+U
+*NODE PRINT,NSET=FIX,TOTALS=YES
+RF
+*END STEP

@@ -148,4 +148,6 @@ pub struct Step {
 pub struct Deck {
     pub model: Model,
     pub steps: Vec<Step>,
+    /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
+    pub heading: Vec<String>,
 }

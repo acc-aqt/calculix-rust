@@ -1,5 +1,7 @@
 //! Turns a deck into a typed `Deck`. Every keyword, parameter or element type not handled
-//! here is a hard error naming it and its line.
+//! here is a hard error naming it and its line, except the whitelist in `is_ignored`.
+//! Keyword and parameter names match exactly (blank-stripped, uppercase), not by ccx's
+//! prefix rule, so e.g. `*STATICXYZ` is an error rather than `*STATIC`.
 
 mod cards;
 mod loads;
@@ -12,12 +14,32 @@ use crate::model::{
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, LoadDatabase};
 
-pub fn read_deck(text: &str) -> Result<Deck> {
-    let mut cards = cards::split_cards(text)?;
-    for card in &cards {
+/// Reads the deck at `path`; it and all `*INCLUDE` files are opened relative to the working
+/// directory, as in ccx.
+pub fn read_deck(path: &str) -> Result<Deck> {
+    let mut heading = Vec::new();
+    let mut seen_step = false;
+    let mut cards = Vec::new();
+    for card in cards::read_cards(path)? {
+        match card.keyword.as_str() {
+            "*HEADING" => {
+                card.check_params(&[])?;
+                if seen_step {
+                    return Err(card.error("*HEADING is only allowed before the first *STEP"));
+                }
+                heading.extend(card.data.iter().map(|d| d.fields[0].clone()));
+                continue;
+            }
+            "*STEP" => seen_step = true,
+            _ => {}
+        }
+        if is_ignored(&card) {
+            continue;
+        }
         if processing_category(&card.keyword).is_none() {
             return Err(card.error(format!("unsupported keyword {}", card.keyword)));
         }
+        cards.push(card);
     }
     // ccx (keystart.f) processes cards by category, keeping file order within a category.
     cards.sort_by_key(|card| processing_category(&card.keyword));
@@ -25,19 +47,57 @@ pub fn read_deck(text: &str) -> Result<Deck> {
     for card in &cards {
         reader.read(card)?;
     }
-    reader.finish()
+    let mut deck = reader.finish()?;
+    deck.heading = heading;
+    Ok(deck)
 }
 
-/// Processing order of ccx's calinput; `None` for keywords ccx-rs does not support.
+/// Keywords skipped with their data lines because they cannot affect a v1 analysis: ccx
+/// ignores them or uses them only for features (heat transfer, dynamics, fluids,
+/// electromagnetics, restart files, nonlinear increment control) whose activating keywords
+/// are themselves unsupported.
+fn is_ignored(card: &Card) -> bool {
+    match card.keyword.as_str() {
+        "*"
+        | "*PART"
+        | "*ENDPART"
+        | "*ASSEMBLY"
+        | "*ENDASSEMBLY"
+        | "*INSTANCE"
+        | "*ENDINSTANCE"
+        | "*MEMBRANE"
+        | "*OUTPUT"
+        | "*EXPANSION"
+        | "*CONDUCTIVITY"
+        | "*SPECIFICHEAT"
+        | "*PHYSICALCONSTANTS"
+        | "*DAMPING"
+        | "*FLUIDCONSTANTS"
+        | "*SPECIFICGASCONSTANT"
+        | "*ELECTRICALCONDUCTIVITY"
+        | "*MAGNETICPERMEABILITY"
+        | "*CONTROLS" => true,
+        "*RESTART" => {
+            card.params.iter().any(|p| p.name == "WRITE")
+                && !card.params.iter().any(|p| p.name == "READ")
+        }
+        _ => false,
+    }
+}
+
+/// Processing order of ccx's calinput (keystart.f: NODE, ELEMENT, NSET, ELSET, SURFACE,
+/// TRANSFORM, MATERIAL, ORIENTATION, ..., AMPLITUDE, ..., then the rest in file order);
+/// `None` for keywords ccx-rs does not support. Gaps leave room for those categories.
 fn processing_category(keyword: &str) -> Option<u8> {
     match keyword {
         "*NODE" => Some(0),
-        "*ELEMENT" => Some(1),
-        "*NSET" => Some(2),
-        "*MATERIAL" | "*ELASTIC" => Some(3),
-        "*AMPLITUDE" => Some(4),
+        "*ELEMENT" => Some(10),
+        "*NSET" => Some(20),
+        "*ELSET" => Some(30),
+        "*MATERIAL" | "*ELASTIC" => Some(60),
+        "*AMPLITUDE" => Some(80),
         "*SOLIDSECTION" | "*BOUNDARY" | "*EQUATION" | "*STEP" | "*STATIC" | "*CLOAD"
-        | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(5),
+        | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(100),
         _ => None,
     }
 }
@@ -69,7 +129,8 @@ impl DeckReader {
         match card.keyword.as_str() {
             "*NODE" => self.read_nodes(card),
             "*ELEMENT" => self.read_elements(card),
-            "*NSET" => self.read_node_set(card),
+            "*NSET" => self.read_set(card, SetKind::Node),
+            "*ELSET" => self.read_set(card, SetKind::Element),
             "*MATERIAL" => self.read_material(card),
             "*ELASTIC" => self.read_elastic(card),
             "*AMPLITUDE" => self.read_amplitude(card),
@@ -105,6 +166,7 @@ impl DeckReader {
         Ok(Deck {
             model: self.model,
             steps: self.steps,
+            heading: Vec::new(),
         })
     }
 
@@ -181,21 +243,108 @@ impl DeckReader {
         Ok(())
     }
 
-    fn read_node_set(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["NSET"])?;
-        let name = card.required_param("NSET")?.to_string();
+    /// `*NSET`/`*ELSET` (ccx noelsets.f). Sets are ordered lists with duplicates; re-opening
+    /// a set appends; a set name in a data line copies that set's current contents (a
+    /// reference to the set itself is ignored).
+    fn read_set(&mut self, card: &Card, kind: SetKind) -> Result<()> {
+        let name_param = kind.parameter();
+        card.check_params(&[name_param, "GENERATE"])?;
+        let name = card.required_param(name_param)?.to_string();
+        let generate = card.params.iter().any(|p| p.name == "GENERATE");
         let mut ids = Vec::new();
         for data in &card.data {
-            for index in 0..data.fields.len() {
-                let id = positive_id(data, index)?;
-                if self.model.node(id).is_none() {
-                    return Err(data.error(format!("node {id} in set {name} is not defined")));
+            if generate {
+                ids.extend(self.generated_set_ids(data, kind, &name)?);
+            } else {
+                for index in 0..data.fields.len() {
+                    ids.extend(self.listed_set_ids(data, index, kind, &name)?);
                 }
-                ids.push(id);
             }
         }
-        self.model.node_sets.entry(name).or_default().extend(ids);
+        let sets = match kind {
+            SetKind::Node => &mut self.model.node_sets,
+            SetKind::Element => &mut self.model.element_sets,
+        };
+        // ccx drops a newly opened set that received no entries.
+        if !ids.is_empty() || sets.contains_key(&name) {
+            sets.entry(name).or_default().extend(ids);
+        }
         Ok(())
+    }
+
+    /// A GENERATE line `first, last[, increment=1]`. As in ccx, `last` beyond the highest
+    /// id is clamped; element ids inside the range that are not defined are skipped.
+    fn generated_set_ids(&self, data: &DataLine, kind: SetKind, set: &str) -> Result<Vec<usize>> {
+        let first = positive_id(data, 0)?;
+        let last = data.int(1)?;
+        let increment = if data.field(2).is_empty() {
+            1
+        } else {
+            data.int(2)?
+        };
+        let highest = self.highest_id(kind);
+        if first > highest {
+            return Err(data.error(format!(
+                "start value {first} of set {set} exceeds the highest {} id {highest}",
+                kind.noun()
+            )));
+        }
+        let increment = usize::try_from(increment)
+            .ok()
+            .filter(|&inc| inc > 0)
+            .ok_or_else(|| data.error(format!("increment of set {set} must be positive")))?;
+        let last = usize::try_from(last).unwrap_or(0).min(highest);
+        Ok((first..=last)
+            .step_by(increment)
+            .filter(|&id| kind == SetKind::Node || self.model.element_index.contains_key(&id))
+            .collect())
+    }
+
+    /// One field of a non-GENERATE line: an id, or else the name of a set of the same kind.
+    fn listed_set_ids(
+        &self,
+        data: &DataLine,
+        index: usize,
+        kind: SetKind,
+        set: &str,
+    ) -> Result<Vec<usize>> {
+        let field = data.field(index);
+        if field.is_empty() {
+            return Ok(Vec::new());
+        }
+        if field.parse::<i64>().is_err() {
+            if field == set {
+                return Ok(Vec::new());
+            }
+            let sets = match kind {
+                SetKind::Node => &self.model.node_sets,
+                SetKind::Element => &self.model.element_sets,
+            };
+            return sets.get(field).cloned().ok_or_else(|| {
+                data.error(format!(
+                    "{} set {field} has not been defined yet",
+                    kind.noun()
+                ))
+            });
+        }
+        let id = positive_id(data, index)?;
+        // Node ids up to the highest node id stay in the set even if undefined (ccx prints
+        // them with zero results); element sets only hold defined elements.
+        let defined = match kind {
+            SetKind::Node => id <= self.highest_id(kind),
+            SetKind::Element => self.model.element_index.contains_key(&id),
+        };
+        if !defined {
+            return Err(data.error(format!("{} {id} in set {set} is not defined", kind.noun())));
+        }
+        Ok(vec![id])
+    }
+
+    fn highest_id(&self, kind: SetKind) -> usize {
+        match kind {
+            SetKind::Node => self.model.nodes.len().saturating_sub(1),
+            SetKind::Element => self.model.element_index.keys().copied().max().unwrap_or(0),
+        }
     }
 
     fn read_material(&mut self, card: &Card) -> Result<()> {
@@ -418,7 +567,7 @@ impl DeckReader {
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
+        card.check_params(&["INC", "INCF"])?;
         card.expect_no_data()?;
         if self.open_step.is_some() {
             return Err(card.error("*STEP inside an open step (missing *END STEP)"));
@@ -434,7 +583,7 @@ impl DeckReader {
     }
 
     fn read_static(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
+        card.check_params(&["SOLVER"])?;
         let open = step_of(&mut self.open_step, card)?;
         if let Some(data) = card.data.first() {
             let period = data.real(1)?;
@@ -608,6 +757,28 @@ impl DeckReader {
             .get(field)
             .cloned()
             .ok_or_else(|| data.error(format!("node set {field} is not defined")))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SetKind {
+    Node,
+    Element,
+}
+
+impl SetKind {
+    fn parameter(self) -> &'static str {
+        match self {
+            SetKind::Node => "NSET",
+            SetKind::Element => "ELSET",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            SetKind::Node => "node",
+            SetKind::Element => "element",
+        }
     }
 }
 

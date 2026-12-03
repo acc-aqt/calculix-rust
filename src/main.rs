@@ -32,9 +32,7 @@ fn main() -> ExitCode {
 fn run(args: Vec<String>) -> Result<()> {
     let job = job_name(&args)?;
     let input_path = format!("{job}.inp");
-    let text = std::fs::read_to_string(&input_path)
-        .map_err(|e| Error::Io(format!("cannot open input file {input_path}: {e}")))?;
-    let deck = input::read_deck(&text)?;
+    let deck = input::read_deck(&input_path)?;
 
     let mut dat = String::new();
     let mut total_time = 0.0;

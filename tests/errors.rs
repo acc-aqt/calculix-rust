@@ -89,7 +89,10 @@ const STEP: &str = "*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*E
 #[test]
 fn equation_referencing_a_missing_node_names_node_and_line() {
     let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,99,3,-1.\n{STEP}");
-    assert_fails_with(&common::run_deck("eqnode", &deck), &["node 99", "line 20"]);
+    assert_fails_with(
+        &common::run_deck("eqnode", &deck),
+        &["node 99", "line 20 of eqnode.inp"],
+    );
 }
 
 #[test]
@@ -97,7 +100,7 @@ fn equation_with_too_few_terms_is_reported() {
     let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n3\n7,3,1.,6,3,-1.\n{STEP}");
     assert_fails_with(
         &common::run_deck("eqshort", &deck),
-        &["incomplete", "line 19"],
+        &["incomplete", "line 19 of eqshort.inp"],
     );
 }
 
@@ -107,7 +110,11 @@ fn dependent_dof_used_by_two_equations_is_reported() {
         format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n2\n7,3,1.,8,3,-1.\n{STEP}");
     assert_fails_with(
         &common::run_deck("eqtwice", &deck),
-        &["node 7 in direction 3", "two different equations"],
+        &[
+            "node 7 in direction 3",
+            "two different equations",
+            "line 21 of eqtwice.inp",
+        ],
     );
 }
 
@@ -143,7 +150,7 @@ fn equation_inside_a_step_is_reported() {
     );
     assert_fails_with(
         &common::run_deck("eqstep", &deck),
-        &["before the first *STEP"],
+        &["before the first *STEP", "line 20 of eqstep.inp"],
     );
 }
 
