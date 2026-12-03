@@ -253,10 +253,13 @@ pub struct FileRequests {
     pub displacement_local: bool,
     /// `GLOBAL=NO` on the card requesting RF.
     pub reaction_force_local: bool,
-    /// `*EL FILE` S; also requests the stress error estimate (ERROR block), as in ccx.
+    /// `*EL FILE` S.
     pub stress: bool,
     /// `*EL FILE` E.
     pub strain: bool,
+    /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
+    /// by NOE, label by label (ccx noelfiles.f).
+    pub stress_error: bool,
 }
 
 #[derive(Debug, Default)]

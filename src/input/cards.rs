@@ -117,9 +117,10 @@ fn split_cards(lines: Vec<SourceLine>) -> Result<Vec<Card>> {
             cards.push(keyword_card(&line)?);
             continue;
         }
-        let card = cards
-            .last_mut()
-            .ok_or_else(|| line.error("data line before the first keyword"))?;
+        // ccx silently ignores data lines before the first keyword.
+        let Some(card) = cards.last_mut() else {
+            continue;
+        };
         let fields = if card.keyword == "*HEADING" {
             vec![line.raw.chars().take(HEADING_WIDTH).collect()]
         } else {

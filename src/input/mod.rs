@@ -465,8 +465,11 @@ impl DeckReader {
         let elastic = match card.param("TYPE") {
             None => read_isotropic(card)?,
             Some(kind) if kind.starts_with("ISO") => read_isotropic(card)?,
-            Some("ORTHO") => Elastic::Orthotropic(read_nine_constants(card)?),
-            Some("ENGINEERINGCONSTANTS") => {
+            // elastics.f compares fixed-length prefixes of the value.
+            Some(kind) if kind.starts_with("ORTHO") => {
+                Elastic::Orthotropic(read_nine_constants(card)?)
+            }
+            Some(kind) if kind.starts_with("ENGINEERINGCONSTANTS") => {
                 Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
             }
             Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
@@ -996,16 +999,22 @@ impl DeckReader {
     }
 
     fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let labels = file_labels(card, &["S", "E"])?;
+        let labels = file_labels(card, &["S", "E", "ERR", "NOE"])?;
         let open = step_of(&mut self.open_step, card)?;
         if !std::mem::replace(&mut open.element_file_seen, true) {
             self.files.stress = false;
             self.files.strain = false;
+            self.files.stress_error = false;
         }
         for label in labels {
             match label.as_str() {
-                "S" => self.files.stress = true,
-                _ => self.files.strain = true,
+                "S" => {
+                    self.files.stress = true;
+                    self.files.stress_error = true;
+                }
+                "E" => self.files.strain = true,
+                "ERR" => self.files.stress_error = true,
+                _ => self.files.stress_error = false,
             }
         }
         Ok(())

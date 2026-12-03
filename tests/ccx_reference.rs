@@ -198,6 +198,11 @@ fn frd_requests_persist_across_steps_and_blocks_are_numbered_per_file_like_ccx()
 }
 
 #[test]
+fn el_file_err_and_noe_control_the_error_block_like_ccx() {
+    common::assert_deck_matches_ccx("el_file_error_estimator");
+}
+
+#[test]
 fn rectangular_transform_with_local_spcs_loads_and_output_matches_ccx() {
     common::assert_deck_matches_ccx("transform_rectangular");
 }
