@@ -46,7 +46,10 @@ impl DofMap {
             .filter(|(node, _)| active[*node])
         {
             for (direction, slot) in slots.iter_mut().enumerate() {
-                if !step.fixed_dofs.contains(&(node, direction + 1)) {
+                if !step
+                    .prescribed_displacements
+                    .contains_key(&(node, direction + 1))
+                {
                     *slot = Some(count);
                     count += 1;
                 }
@@ -70,25 +73,29 @@ pub fn solve_static_step(
     solver: &dyn LinearSolver,
 ) -> Result<StepResult> {
     let dofs = DofMap::new(model, step);
+    let prescribed = prescribed_field(model, step);
     let mut matrix = SymmetricMatrix {
         size: dofs.count,
         upper: Vec::new(),
     };
+    // Prescribed displacements enter as rhs -= K_fp · u_p.
+    let mut rhs = vec![0.0; dofs.count];
     for element in &model.elements {
         let k = element_stiffness(model, element)?;
         let eqs = dofs.element_equations(element);
+        let u_p: Vec<f64> = element.nodes.iter().flat_map(|&n| prescribed[n]).collect();
         for (r, row_eq) in eqs.iter().enumerate() {
+            let Some(i) = row_eq else { continue };
             for (c, col_eq) in eqs.iter().enumerate() {
-                if let (Some(i), Some(j)) = (row_eq, col_eq)
-                    && i <= j
-                {
-                    matrix.upper.push((*i, *j, k.get(r, c)));
+                match col_eq {
+                    Some(j) if i <= j => matrix.upper.push((*i, *j, k.get(r, c))),
+                    Some(_) => {}
+                    None => rhs[*i] -= k.get(r, c) * u_p[c],
                 }
             }
         }
     }
 
-    let mut rhs = vec![0.0; dofs.count];
     for (node, force) in external_forces(model, step)?.iter().enumerate() {
         for (direction, value) in force.iter().enumerate() {
             // Loads on constrained or element-less DOFs have no effect, as in ccx.
@@ -110,7 +117,8 @@ pub fn solve_static_step(
     let displacements: Vec<[f64; 3]> = dofs
         .equations
         .iter()
-        .map(|slots| slots.map(|eq| eq.map_or(0.0, |eq| solution[eq])))
+        .zip(&prescribed)
+        .map(|(slots, u_p)| std::array::from_fn(|d| slots[d].map_or(u_p[d], |eq| solution[eq])))
         .collect();
     let forces = internal_forces(model, &displacements)?;
     let integration_points = model
@@ -162,6 +170,15 @@ fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
             forces[node][direction] += element_forces[3 * a + direction];
         }
     }
+}
+
+/// Prescribed displacement values per node id (zero where nothing is prescribed).
+fn prescribed_field(model: &Model, step: &Step) -> Vec<[f64; 3]> {
+    let mut field = vec![[0.0; 3]; model.nodes.len()];
+    for (&(node, dof), &value) in &step.prescribed_displacements {
+        field[node][dof - 1] = value;
+    }
+    field
 }
 
 fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {

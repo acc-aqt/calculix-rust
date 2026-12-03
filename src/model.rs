@@ -1,6 +1,6 @@
 //! Typed model and step data produced by the input reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 pub type NodeId = usize;
 pub type ElementId = usize;
@@ -121,8 +121,9 @@ pub enum PrintRequest {
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
-    /// Zero-valued SPCs.
-    pub fixed_dofs: BTreeSet<(NodeId, Dof)>,
+    /// SPCs active in the step with their end-of-step values (amplitudes applied).
+    pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
+    /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     /// Uniform face pressure per (element, 1-based face); positive pushes into the element.
     pub pressures: BTreeMap<(ElementId, usize), f64>,

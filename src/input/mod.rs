@@ -2,8 +2,7 @@
 //! here is a hard error naming it and its line.
 
 mod cards;
-
-use std::collections::BTreeSet;
+mod loads;
 
 use crate::error::{Error, Result};
 use crate::model::{
@@ -11,6 +10,7 @@ use crate::model::{
     Material, Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
 };
 use cards::{Card, DataLine};
+use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
 
 pub fn read_deck(text: &str) -> Result<Deck> {
     let mut cards = cards::split_cards(text)?;
@@ -36,8 +36,9 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*NSET" => Some(2),
         "*SURFACE" => Some(3),
         "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(4),
+        "*AMPLITUDE" => Some(5),
         "*SOLIDSECTION" | "*BOUNDARY" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
-        | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(5),
+        | "*NODEPRINT" | "*ELPRINT" | "*ENDSTEP" => Some(6),
         _ => None,
     }
 }
@@ -45,14 +46,24 @@ fn processing_category(keyword: &str) -> Option<u8> {
 #[derive(Default)]
 struct DeckReader {
     model: Model,
-    model_fixed_dofs: BTreeSet<(NodeId, Dof)>,
+    amplitudes: Amplitudes,
+    /// Loads and BCs as currently defined; carried over from step to step.
+    loads: LoadDatabase,
+    body_load_slots: BodyLoadSlots,
+    /// Print requests in input order. The first `*NODE PRINT` (`*EL PRINT`) of a step
+    /// replaces the node (element) requests; otherwise they carry over.
+    prints: Vec<PrintRequest>,
+    /// Sum of the periods of the finished steps.
+    total_time: f64,
     steps: Vec<Step>,
     open_step: Option<OpenStep>,
 }
 
 struct OpenStep {
-    step: Step,
+    time_period: f64,
     has_procedure: bool,
+    node_print_seen: bool,
+    element_print_seen: bool,
 }
 
 impl DeckReader {
@@ -65,6 +76,7 @@ impl DeckReader {
             "*MATERIAL" => self.read_material(card),
             "*ELASTIC" => self.read_elastic(card),
             "*DENSITY" => self.read_density(card),
+            "*AMPLITUDE" => self.read_amplitude(card),
             "*SOLIDSECTION" => self.read_solid_section(card),
             "*BOUNDARY" => self.read_boundary(card),
             "*STEP" => self.read_step(card),
@@ -313,8 +325,48 @@ impl DeckReader {
         Ok(())
     }
 
+    fn read_amplitude(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME", "TIME", "DEFINITION"])?;
+        let name = card.required_param("NAME")?.to_string();
+        let total_time = match card.param("TIME") {
+            None => false,
+            Some("TOTALTIME") => true,
+            Some(other) => return Err(card.error(format!("unsupported TIME={other}"))),
+        };
+        if let Some(definition) = card.param("DEFINITION")
+            && definition != "TABULAR"
+        {
+            return Err(card.error(format!("unsupported DEFINITION={definition}")));
+        }
+        let mut values = Vec::new();
+        for data in &card.data {
+            if data.fields.len() % 2 != 0 {
+                return Err(data.error("*AMPLITUDE data must be (time, amplitude) pairs"));
+            }
+            for index in 0..data.fields.len() {
+                values.push(data.real(index)?);
+            }
+        }
+        let points: Vec<(f64, f64)> = values.chunks(2).map(|p| (p[0], p[1])).collect();
+        if points.is_empty() {
+            return Err(card.error(format!("amplitude {name} has no data points")));
+        }
+        if points.windows(2).any(|w| w[1].0 <= w[0].0) {
+            return Err(card.error(format!("amplitude {name}: times must increase")));
+        }
+        if self.amplitudes.contains_key(&name) {
+            return Err(card.error(format!("amplitude {name} is defined twice")));
+        }
+        self.amplitudes
+            .insert(name, Amplitude { points, total_time });
+        Ok(())
+    }
+
     fn read_boundary(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op_new = op_new(card)?;
+        let amplitude = self.amplitude_param(card)?;
+        let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
             let first = data.int(1)?;
@@ -323,23 +375,30 @@ impl DeckReader {
             } else {
                 data.int(2)?
             };
-            if data.real(3)? != 0.0 {
-                return Err(data.error("non-zero prescribed displacements are not supported yet"));
-            }
             if !(1..=3).contains(&first) || !(first..=3).contains(&last) {
                 return Err(data.error(format!(
                     "unsupported degree of freedom range {first}..{last}"
                 )));
             }
-            let fixed = match &mut self.open_step {
-                Some(open) => &mut open.step.fixed_dofs,
-                None => &mut self.model_fixed_dofs,
-            };
-            for node in &nodes {
+            let value = data.real(3)?;
+            for node in nodes {
                 for dof in first..=last {
-                    fixed.insert((*node, dof as Dof));
+                    definitions.push(((node, dof as Dof), value));
                 }
             }
+        }
+        let table = &mut self.loads.boundaries;
+        if table.register_card() {
+            if op_new {
+                table.clear();
+            }
+        } else if op_new {
+            print_op_new_ignored("*BOUNDARY");
+        }
+        for (key, value) in definitions {
+            table
+                .define(key, value, amplitude.clone())
+                .map_err(|e| card.error(e))?;
         }
         Ok(())
     }
@@ -350,17 +409,12 @@ impl DeckReader {
         if self.open_step.is_some() {
             return Err(card.error("*STEP inside an open step (missing *END STEP)"));
         }
-        if !self.steps.is_empty() {
-            return Err(card.error("multiple steps are not supported yet"));
-        }
-        let step = Step {
-            time_period: 1.0,
-            fixed_dofs: self.model_fixed_dofs.clone(),
-            ..Step::default()
-        };
+        self.loads.begin_step();
         self.open_step = Some(OpenStep {
-            step,
+            time_period: 1.0,
             has_procedure: false,
+            node_print_seen: false,
+            element_print_seen: false,
         });
         Ok(())
     }
@@ -371,7 +425,7 @@ impl DeckReader {
         if let Some(data) = card.data.first() {
             let period = data.real(1)?;
             if period > 0.0 {
-                open.step.time_period = period;
+                open.time_period = period;
             }
         }
         open.has_procedure = true;
@@ -379,8 +433,10 @@ impl DeckReader {
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
-        let mut loads = Vec::new();
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op_new = op_new(card)?;
+        let amplitude = self.amplitude_param(card)?;
+        let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
             let dof = data.int(1)?;
@@ -388,18 +444,29 @@ impl DeckReader {
                 return Err(data.error(format!("unsupported degree of freedom {dof}")));
             }
             let value = data.real(2)?;
-            loads.extend(nodes.into_iter().map(|node| ((node, dof as Dof), value)));
+            definitions.extend(nodes.into_iter().map(|node| ((node, dof as Dof), value)));
         }
-        let open = step_of(&mut self.open_step, card)?;
-        for (key, value) in loads {
-            // Within one step a repeated (node, dof) load adds (ccx forcadd.f).
-            *open.step.concentrated_loads.entry(key).or_insert(0.0) += value;
+        step_of(&mut self.open_step, card)?;
+        let table = &mut self.loads.concentrated_loads;
+        if table.register_card() {
+            if op_new {
+                table.clear();
+            }
+        } else if op_new {
+            print_op_new_ignored("*CLOAD");
+        }
+        for (key, value) in definitions {
+            table
+                .define(key, value, amplitude.clone())
+                .map_err(|e| card.error(e))?;
         }
         Ok(())
     }
 
     fn read_dload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op_new = op_new(card)?;
+        let amplitude = self.amplitude_param(card)?;
         let mut pressures = Vec::new();
         let mut gravity = Vec::new();
         for data in &card.data {
@@ -407,10 +474,11 @@ impl DeckReader {
             let magnitude = data.real(2)?;
             if label == "GRAV" {
                 let direction = gravity_direction(data)?;
-                let acceleration = direction.map(|n| magnitude * n);
-                for id in self.target_elements(data)? {
-                    gravity.push((id, acceleration));
-                }
+                let elements = self.target_elements(data)?;
+                let slot = self
+                    .body_load_slots
+                    .slot(data.field(0), direction, elements);
+                gravity.push((slot, magnitude));
                 continue;
             }
             let face = label
@@ -430,16 +498,30 @@ impl DeckReader {
                 _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
             }
         }
-        let step = &mut step_of(&mut self.open_step, card)?.step;
-        for (key, value) in pressures {
-            // Within one step a repeated (element, face) load adds (ccx loadadd.f).
-            *step.pressures.entry(key).or_insert(0.0) += value;
-        }
-        for (id, acceleration) in gravity {
-            let total = step.gravity.entry(id).or_insert([0.0; 3]);
-            for (t, a) in total.iter_mut().zip(acceleration) {
-                *t += a;
+        step_of(&mut self.open_step, card)?;
+        let loads = &mut self.loads;
+        let first_in_step = loads.pressures.register_card();
+        loads.gravity.register_card();
+        if first_in_step {
+            // OP=NEW on *DLOAD removes pressures and body loads alike (ccx dloads.f).
+            if op_new {
+                loads.pressures.clear();
+                loads.gravity.clear();
             }
+        } else if op_new {
+            print_op_new_ignored("*DLOAD");
+        }
+        for (key, value) in pressures {
+            loads
+                .pressures
+                .define(key, value, amplitude.clone())
+                .map_err(|e| card.error(e))?;
+        }
+        for (slot, magnitude) in gravity {
+            loads
+                .gravity
+                .define(slot, magnitude, amplitude.clone())
+                .map_err(|e| card.error(e))?;
         }
         Ok(())
     }
@@ -473,10 +555,11 @@ impl DeckReader {
                 }));
             }
         }
-        step_of(&mut self.open_step, card)?
-            .step
-            .prints
-            .extend(prints);
+        let open = step_of(&mut self.open_step, card)?;
+        if !std::mem::replace(&mut open.node_print_seen, true) {
+            self.prints.retain(|p| !matches!(p, PrintRequest::Node(_)));
+        }
+        self.prints.extend(prints);
         Ok(())
     }
 
@@ -509,10 +592,12 @@ impl DeckReader {
                 }));
             }
         }
-        step_of(&mut self.open_step, card)?
-            .step
-            .prints
-            .extend(prints);
+        let open = step_of(&mut self.open_step, card)?;
+        if !std::mem::replace(&mut open.element_print_seen, true) {
+            self.prints
+                .retain(|p| !matches!(p, PrintRequest::Element(_)));
+        }
+        self.prints.extend(prints);
         Ok(())
     }
 
@@ -526,8 +611,46 @@ impl DeckReader {
         if !open.has_procedure {
             return Err(card.error("step has no procedure (only *STATIC is supported)"));
         }
-        self.steps.push(open.step);
+        let step_time = open.time_period;
+        let end_time = self.total_time + step_time;
+        let loads = &self.loads;
+        self.steps.push(Step {
+            time_period: step_time,
+            prescribed_displacements: loads.boundaries.values_at_step_end(
+                &self.amplitudes,
+                step_time,
+                end_time,
+            ),
+            concentrated_loads: loads.concentrated_loads.values_at_step_end(
+                &self.amplitudes,
+                step_time,
+                end_time,
+            ),
+            pressures: loads
+                .pressures
+                .values_at_step_end(&self.amplitudes, step_time, end_time),
+            gravity: self
+                .body_load_slots
+                .accelerations(&loads.gravity.values_at_step_end(
+                    &self.amplitudes,
+                    step_time,
+                    end_time,
+                )),
+            prints: self.prints.clone(),
+        });
+        self.loads
+            .freeze_step_amplitudes(&self.amplitudes, step_time);
+        self.total_time = end_time;
         Ok(())
+    }
+
+    /// `AMPLITUDE=` of a load/BC card; the amplitude must exist.
+    fn amplitude_param(&self, card: &Card) -> Result<Option<String>> {
+        match card.param("AMPLITUDE") {
+            None => Ok(None),
+            Some(name) if self.amplitudes.contains_key(name) => Ok(Some(name.to_string())),
+            Some(name) => Err(card.error(format!("amplitude {name} is not defined"))),
+        }
     }
 
     /// Field 1 of a load/BC line: a node number, or else a node set name.
@@ -600,6 +723,23 @@ fn gravity_direction(data: &DataLine) -> Result<[f64; 3]> {
         return Err(data.error("GRAV needs a non-zero direction"));
     }
     Ok(direction.map(|c| c / length))
+}
+
+/// `OP=NEW` (true) or `OP=MOD` (false, the default).
+fn op_new(card: &Card) -> Result<bool> {
+    match card.param("OP") {
+        None | Some("MOD") => Ok(false),
+        Some("NEW") => Ok(true),
+        Some(other) => Err(card.error(format!("unsupported OP={other}"))),
+    }
+}
+
+/// ccx honours OP=NEW only on the first card of its kind in a step and says so.
+fn print_op_new_ignored(keyword: &str) {
+    println!(
+        " *INFO reading {keyword}: OP=NEW only makes sense\n       on the first {keyword} card \
+         within a step.\n       No further action is taken.\n"
+    );
 }
 
 fn step_of<'a>(open_step: &'a mut Option<OpenStep>, card: &Card) -> Result<&'a mut OpenStep> {
