@@ -11,7 +11,8 @@ For every remaining in-scope deck this writes
   tests/suite/decks/<deck>/      the unmodified deck and its include files (the job dir)
   tests/suite/reference/<deck>.dat, .frd   ccx 2.24 output (single-threaded)
 and tests/suite/classification.txt (one line per deck plus a summary). Both directories are
-owned by this script and rebuilt from scratch on every run.
+owned by this script: decks are re-copied on every run, references of decks no longer in
+scope are deleted, and a reference is rewritten only if more than ccx's run stamps changed.
 
 Usage:  python3 scripts/classify_test_suite.py [--suite DIR] [--ccx PATH] [--ccx-rs PATH]
 The suite defaults to $CCX_TEST_SUITE, else ~/SoftwareProjects/calculix/test; ccx-rs defaults
@@ -29,7 +30,13 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from regenerate_references import DEFAULT_CCX, EXPECTED_VERSION, REPO, ccx_version  # noqa: E402
+from regenerate_references import (  # noqa: E402
+    DEFAULT_CCX,
+    EXPECTED_VERSION,
+    REPO,
+    ccx_version,
+    store_reference,
+)
 
 SUITE_DIR = REPO / "tests" / "suite"
 DECKS = SUITE_DIR / "decks"
@@ -99,7 +106,7 @@ def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
         if result.returncode != 0:
             return f"ccx 2.24 fails (exit {result.returncode})"
         for suffix in (".dat", ".frd"):
-            shutil.copy(work / f"{name}{suffix}", REFERENCE / f"{name}{suffix}")
+            store_reference(work / f"{name}{suffix}", REFERENCE / f"{name}{suffix}")
     return None
 
 
@@ -126,8 +133,7 @@ def main() -> None:
     excluded = read_list(EXCLUDED)
 
     shutil.rmtree(DECKS, ignore_errors=True)
-    shutil.rmtree(REFERENCE, ignore_errors=True)
-    REFERENCE.mkdir(parents=True)
+    REFERENCE.mkdir(parents=True, exist_ok=True)
     rows = []
     for deck in decks:
         name = deck.stem
@@ -148,6 +154,10 @@ def main() -> None:
                 rows.append((name, "in-scope", ""))
         print(f"  {name:<40} {rows[-1][1]:<12} {rows[-1][2]}")
     (REFERENCE / "CCX_VERSION").write_text(f"CalculiX Version {version}\n")
+    in_scope = {name for name, status, _ in rows if status == "in-scope"}
+    for stale in REFERENCE.glob("*.*"):
+        if stale.suffix in (".dat", ".frd") and stale.stem not in in_scope:
+            stale.unlink()
     write_classification(rows, set(excluded) - {d.stem for d in decks})
 
 
