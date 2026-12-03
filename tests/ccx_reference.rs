@@ -8,6 +8,26 @@ fn single_distorted_c3d8_with_point_load_matches_ccx() {
 }
 
 #[test]
+fn single_distorted_c3d8r_with_point_load_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_single_cload");
+}
+
+#[test]
+fn c3d8r_pressure_on_warped_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_pressure_surface");
+}
+
+#[test]
+fn mixed_c3d8r_and_c3d8_mesh_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_mixed_gravity");
+}
+
+#[test]
+fn c3d8r_orthotropic_hourglass_uses_global_d1111_like_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_ortho_orientation");
+}
+
+#[test]
 fn c3d8_cantilever_matches_ccx() {
     common::assert_deck_matches_ccx("c3d8_cantilever");
 }
