@@ -1,7 +1,21 @@
-use crate::model::IsotropicElastic;
+use crate::model::{Elastic, IsotropicElastic, OrthotropicConstants};
 
 /// 6x6 elasticity matrix, strain order xx, yy, zz, xy, xz, yz with engineering shear.
 pub type ElasticityMatrix = [[f64; 6]; 6];
+
+/// Rotation matrix whose columns are the material axes in global coordinates.
+pub type Axes = [[f64; 3]; 3];
+
+/// Voigt index pairs in component order xx, yy, zz, xy, xz, yz.
+const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
+
+/// Elasticity matrix in the material axes.
+pub fn elasticity(elastic: &Elastic) -> ElasticityMatrix {
+    match elastic {
+        Elastic::Isotropic(iso) => isotropic(*iso),
+        Elastic::Orthotropic(constants) => orthotropic(constants),
+    }
+}
 
 /// ccx linel.f, isotropic case.
 pub fn isotropic(elastic: IsotropicElastic) -> ElasticityMatrix {
@@ -18,4 +32,137 @@ pub fn isotropic(elastic: IsotropicElastic) -> ElasticityMatrix {
         d[i + 3][i + 3] = mu;
     }
     d
+}
+
+/// ccx linel.f, orthotropic case (kode=9).
+pub fn orthotropic(c: &OrthotropicConstants) -> ElasticityMatrix {
+    let mut d = [[0.0; 6]; 6];
+    d[0][..3].copy_from_slice(&[c[0], c[1], c[3]]);
+    d[1][..3].copy_from_slice(&[c[1], c[2], c[4]]);
+    d[2][..3].copy_from_slice(&[c[3], c[4], c[5]]);
+    d[3][3] = c[6];
+    d[4][4] = c[7];
+    d[5][5] = c[8];
+    d
+}
+
+/// ccx elastics.f: `TYPE=ENGINEERING CONSTANTS` (E1, E2, E3, nu12, nu13, nu23, G12, G13,
+/// G23) converted to the orthotropic stiffness constants.
+pub fn engineering_constants(values: [f64; 9]) -> OrthotropicConstants {
+    let [e1, e2, e3, nu12, nu13, nu23, g12, g13, g23] = values;
+    let nu21 = nu12 * e2 / e1;
+    let nu31 = nu13 * e3 / e1;
+    let nu32 = nu23 * e3 / e2;
+    let gamma = 1.0 / (1.0 - nu12 * nu21 - nu23 * nu32 - nu31 * nu13 - 2.0 * nu21 * nu32 * nu13);
+    [
+        e1 * (1.0 - nu23 * nu32) * gamma,
+        e1 * (nu21 + nu31 * nu23) * gamma,
+        e2 * (1.0 - nu13 * nu31) * gamma,
+        e1 * (nu31 + nu21 * nu32) * gamma,
+        e2 * (nu32 + nu12 * nu31) * gamma,
+        e3 * (1.0 - nu12 * nu21) * gamma,
+        g12,
+        g13,
+        g23,
+    ]
+}
+
+/// Material-axes elasticity to global axes (ccx linel.f):
+/// C_g[ijkl] = sum C[abcd] R_ia R_jb R_kc R_ld, written as D_g = Q D Q^T in Voigt form.
+pub fn rotate_to_global(d: &ElasticityMatrix, axes: &Axes) -> ElasticityMatrix {
+    let mut q = [[0.0; 6]; 6];
+    for (row, &(i, j)) in q.iter_mut().zip(&PAIRS) {
+        for (entry, &(a, b)) in row.iter_mut().zip(&PAIRS) {
+            *entry = axes[i][a] * axes[j][b];
+            if a != b {
+                *entry += axes[i][b] * axes[j][a];
+            }
+        }
+    }
+    let mut global = [[0.0; 6]; 6];
+    for (r, out_row) in global.iter_mut().enumerate() {
+        for (c, out) in out_row.iter_mut().enumerate() {
+            *out = (0..6)
+                .flat_map(|p| (0..6).map(move |s| (p, s)))
+                .map(|(p, s)| q[r][p] * d[p][s] * q[c][s])
+                .sum();
+        }
+    }
+    global
+}
+
+/// Global symmetric tensor (xx, yy, zz, xy, xz, yz; tensor shear) to the material axes:
+/// T_local = R^T T R.
+pub fn tensor_to_local(tensor: &[f64; 6], axes: &Axes) -> [f64; 6] {
+    let mut full = [[0.0; 3]; 3];
+    for (value, &(i, j)) in tensor.iter().zip(&PAIRS) {
+        full[i][j] = *value;
+        full[j][i] = *value;
+    }
+    PAIRS.map(|(a, b)| {
+        (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| axes[i][a] * full[i][j] * axes[j][b])
+            .sum()
+    })
+}
+
+/// ccx transformatrix.f, rectangular system: e1 along a, e2 = b orthogonalised against e1,
+/// e3 = e1 x e2. Returns `None` if a and b are degenerate (zero or parallel).
+pub fn rectangular_axes(a: [f64; 3], b: [f64; 3]) -> Option<Axes> {
+    let e1 = normalized(a)?;
+    let along = dot(b, e1);
+    let normal_part = [
+        b[0] - along * e1[0],
+        b[1] - along * e1[1],
+        b[2] - along * e1[2],
+    ];
+    if dot(normal_part, normal_part) <= 1e-20 * dot(b, b) {
+        return None;
+    }
+    let e2 = normalized(normal_part)?;
+    let e3 = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    Some([0, 1, 2].map(|i| [e1[i], e2[i], e3[i]]))
+}
+
+/// ccx orientations.f: extra rotation of the system by `degrees` about its local axis
+/// `axis` (0-based), applied to e1 and e2 (Rodrigues' formula).
+pub fn rotate_about_local_axis(axes: &Axes, axis: usize, degrees: f64) -> Axes {
+    let p = [axes[0][axis], axes[1][axis], axes[2][axis]];
+    let angle = degrees * std::f64::consts::PI / 180.0;
+    let (s, c) = angle.sin_cos();
+    let rotation = [
+        [
+            c + (1.0 - c) * p[0] * p[0],
+            -s * p[2] + (1.0 - c) * p[0] * p[1],
+            s * p[1] + (1.0 - c) * p[0] * p[2],
+        ],
+        [
+            s * p[2] + (1.0 - c) * p[1] * p[0],
+            c + (1.0 - c) * p[1] * p[1],
+            -s * p[0] + (1.0 - c) * p[1] * p[2],
+        ],
+        [
+            -s * p[1] + (1.0 - c) * p[2] * p[0],
+            s * p[0] + (1.0 - c) * p[2] * p[1],
+            c + (1.0 - c) * p[2] * p[2],
+        ],
+    ];
+    let rotated = |column: usize| -> [f64; 3] {
+        rotation.map(|row| (0..3).map(|j| row[j] * axes[j][column]).sum())
+    };
+    rectangular_axes(rotated(0), rotated(1)).expect("rotation keeps the axes orthonormal")
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(&b).map(|(x, y)| x * y).sum()
+}
+
+fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
+    let length = dot(v, v).sqrt();
+    (length > 0.0).then(|| v.map(|x| x / length))
 }

@@ -1,0 +1,346 @@
+//! ASCII `.frd` writer reproducing ccx's output (frd.c, frdheader.c): header, node and
+//! element blocks once, then per step one result block per requested field.
+
+use std::fmt::Write as _;
+
+use crate::analysis::{IntegrationPointResult, StepResult};
+use crate::elements;
+use crate::error_estimator;
+use crate::model::{ElementType, Model, Step};
+
+/// The `.frd` file being built: header and mesh first, then per-step result blocks.
+pub struct FrdWriter {
+    out: String,
+    /// Nodes connected to at least one element (ccx `inum != 0`); only these are written.
+    used_nodes: Vec<usize>,
+    /// Number of result blocks written so far (ccx `icounter`).
+    blocks: usize,
+}
+
+impl FrdWriter {
+    pub fn new(model: &Model, heading: &[String]) -> Self {
+        let mut used = vec![false; model.nodes.len()];
+        for element in &model.elements {
+            for &node in &element.nodes {
+                used[node] = true;
+            }
+        }
+        let used_nodes = (0..used.len()).filter(|&n| used[n]).collect();
+        let mut writer = FrdWriter {
+            out: String::new(),
+            used_nodes,
+            blocks: 0,
+        };
+        writer.write_header(model, heading);
+        writer.write_nodes(model);
+        writer.write_elements(model);
+        writer
+    }
+
+    /// Appends the result blocks of step `step_number` (ccx `kode`) at total time `time`.
+    pub fn write_step(
+        &mut self,
+        model: &Model,
+        step_number: usize,
+        time: f64,
+        step: &Step,
+        result: &StepResult,
+    ) {
+        let files = step.files;
+        if files.displacement {
+            self.write_vector_block(step_number, time, "DISP", 'D', &result.displacements);
+        }
+        if files.stress {
+            let stress = nodal_average(model, result, |p| p.stress);
+            self.write_tensor_block(step_number, time, "STRESS", 'S', &stress);
+        }
+        if files.strain {
+            let strain = nodal_average(model, result, |p| p.strain);
+            self.write_tensor_block(step_number, time, "TOSTRAIN", 'E', &strain);
+        }
+        if files.reaction_force {
+            self.write_vector_block(step_number, time, "FORC", 'F', &result.forces);
+        }
+        if files.stress {
+            let error = error_estimator::stress_error(model, result);
+            self.write_block_header(step_number, time);
+            let out = &mut self.out;
+            writeln!(out, " -4  ERROR       1    1").unwrap();
+            writeln!(out, " -5  STR(%)      1    1    0    0").unwrap();
+            for &node in &self.used_nodes {
+                writeln!(out, " -1{node:>10}{}", e12_5_columns(&[error[node]])).unwrap();
+            }
+            writeln!(out, " -3").unwrap();
+        }
+    }
+
+    pub fn finish(mut self) -> String {
+        self.out.push_str(" 9999\n");
+        self.out
+    }
+
+    /// `1C`, one `1U` line per `*HEADING` line, the `1U` metadata and `1UMAT` lines.
+    fn write_header(&mut self, model: &Model, heading: &[String]) {
+        let (date, clock) = date_and_time();
+        let out = &mut self.out;
+        writeln!(out, "    1C").unwrap();
+        for line in heading {
+            writeln!(out, "    1U{line:<66}").unwrap();
+        }
+        let user_line =
+            |key: &str, value: &str| format!("    1U{:<66}", format!("{key:<18}{value}"));
+        writeln!(out, "{}", user_line("USER", "")).unwrap();
+        writeln!(out, "{}", user_line("DATE", &format!("{date:<20}"))).unwrap();
+        writeln!(out, "{}", user_line("TIME", &clock)).unwrap();
+        writeln!(out, "{}", user_line("HOST", "")).unwrap();
+        writeln!(out, "{}", user_line("PGM", "CalculiX")).unwrap();
+        let version = concat!("ccx-rs ", env!("CARGO_PKG_VERSION"));
+        writeln!(out, "{}", user_line("VERSION", version)).unwrap();
+        writeln!(out, "{}", user_line("COMPILETIME", "")).unwrap();
+        writeln!(out, "{}", user_line("DIR", "")).unwrap();
+        writeln!(out, "{}", user_line("DBN", "")).unwrap();
+        for (index, material) in model.materials.iter().enumerate() {
+            writeln!(out, "    1UMAT{:>5}{:<58}", index + 1, material.name).unwrap();
+        }
+    }
+
+    fn write_nodes(&mut self, model: &Model) {
+        let out = &mut self.out;
+        writeln!(out, "    2C{:>30}{:>38}", self.used_nodes.len(), 1).unwrap();
+        for &node in &self.used_nodes {
+            let coords = model.node(node).expect("used node is defined");
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&coords)).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+
+    /// Elements in ascending number, as ccx stores them by number.
+    fn write_elements(&mut self, model: &Model) {
+        let mut elements: Vec<_> = model.elements.iter().collect();
+        elements.sort_by_key(|e| e.id);
+        let out = &mut self.out;
+        writeln!(out, "    3C{:>30}{:>38}", elements.len(), 1).unwrap();
+        for element in elements {
+            let (frd_type, order) = frd_element(element.kind);
+            let material = element.material.expect("validated section") + 1;
+            writeln!(
+                out,
+                " -1{:>10}{frd_type:>5}{:>5}{material:>5}",
+                element.id, 0
+            )
+            .unwrap();
+            for line in order.chunks(10) {
+                write!(out, " -2").unwrap();
+                for &local in line {
+                    write!(out, "{:>10}", element.nodes[local]).unwrap();
+                }
+                writeln!(out).unwrap();
+            }
+        }
+        writeln!(out, " -3").unwrap();
+    }
+
+    /// `1PSTEP` and `100CL` lines (frdheader.c) for a block over all used nodes.
+    fn write_block_header(&mut self, step_number: usize, time: f64) {
+        self.blocks += 1;
+        let out = &mut self.out;
+        writeln!(
+            out,
+            "    1PSTEP{:>14}{:>12}{:>12}{:>12}{:10}",
+            "", self.blocks, 1, step_number, ""
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "  100CL{:>5}{}{:>12}{:12}{:>10}{:>5}{:>12}",
+            100 + step_number,
+            frd_time(time),
+            self.used_nodes.len(),
+            "",
+            0,
+            step_number,
+            1
+        )
+        .unwrap();
+    }
+
+    /// DISP (`D1..D3`) or FORC (`F1..F3`) block.
+    fn write_vector_block(
+        &mut self,
+        step_number: usize,
+        time: f64,
+        name: &str,
+        prefix: char,
+        values: &[[f64; 3]],
+    ) {
+        self.write_block_header(step_number, time);
+        let out = &mut self.out;
+        writeln!(out, " -4  {name:<8}{:>5}{:>5}", 4, 1).unwrap();
+        for component in 1..=3 {
+            writeln!(
+                out,
+                " -5  {:<8}{:>5}{:>5}{component:>5}{:>5}",
+                format!("{prefix}{component}"),
+                1,
+                2,
+                0
+            )
+            .unwrap();
+        }
+        writeln!(out, " -5  ALL         1    2    0    0    1ALL").unwrap();
+        for &node in &self.used_nodes {
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&values[node])).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+}
+
+impl FrdWriter {
+    /// STRESS (`SXX..SZX`) or TOSTRAIN (`EXX..EZX`) block; tensors are given in the
+    /// internal order xx, yy, zz, xy, xz, yz and written as xx, yy, zz, xy, yz, zx.
+    fn write_tensor_block(
+        &mut self,
+        step_number: usize,
+        time: f64,
+        name: &str,
+        prefix: char,
+        values: &[[f64; 6]],
+    ) {
+        const COMPONENTS: [(&str, u8, u8); 6] = [
+            ("XX", 1, 1),
+            ("YY", 2, 2),
+            ("ZZ", 3, 3),
+            ("XY", 1, 2),
+            ("YZ", 2, 3),
+            ("ZX", 3, 1),
+        ];
+        self.write_block_header(step_number, time);
+        let out = &mut self.out;
+        writeln!(out, " -4  {name:<8}{:>5}{:>5}", 6, 1).unwrap();
+        for (label, i, j) in COMPONENTS {
+            writeln!(
+                out,
+                " -5  {:<8}{:>5}{:>5}{i:>5}{j:>5}",
+                format!("{prefix}{label}"),
+                1,
+                4
+            )
+            .unwrap();
+        }
+        for &node in &self.used_nodes {
+            let v = values[node];
+            writeln!(
+                out,
+                " -1{node:>10}{}",
+                e12_5_columns(&[v[0], v[1], v[2], v[3], v[5], v[4]])
+            )
+            .unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+}
+
+/// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
+/// a node gets the plain mean over the elements containing it. Indexed by node id.
+fn nodal_average(
+    model: &Model,
+    result: &StepResult,
+    pick: impl Fn(&IntegrationPointResult) -> [f64; 6],
+) -> Vec<[f64; 6]> {
+    let mut sums = vec![[0.0; 6]; model.nodes.len()];
+    let mut counts = vec![0_u32; model.nodes.len()];
+    for (element, points) in model.elements.iter().zip(&result.integration_points) {
+        let at_points: Vec<[f64; 6]> = points.iter().map(&pick).collect();
+        let at_nodes = elements::extrapolate_to_nodes(element.kind, &at_points);
+        for (&node, value) in element.nodes.iter().zip(at_nodes) {
+            for (sum, v) in sums[node].iter_mut().zip(value) {
+                *sum += v;
+            }
+            counts[node] += 1;
+        }
+    }
+    for (sum, &count) in sums.iter_mut().zip(&counts) {
+        if count > 0 {
+            for v in sum.iter_mut() {
+                *v /= f64::from(count);
+            }
+        }
+    }
+    sums
+}
+
+/// ccx frd element type and the local node order written on the `-2` lines.
+fn frd_element(kind: ElementType) -> (u8, &'static [usize]) {
+    match kind {
+        ElementType::C3D8 => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
+    }
+}
+
+/// frdheader.c: 10 significant digits for 1 <= time < 1e10, else `%12.5E`.
+fn frd_time(time: f64) -> String {
+    if time > 0.0 && (0.0..10.0).contains(&time.log10()) {
+        let decimals = 10 - (time.log10().floor() as usize + 1);
+        format!("{time:>12.decimals$}")
+    } else {
+        c_e12_5(time)
+    }
+}
+
+fn e12_5_columns(values: &[f64]) -> String {
+    values
+        .iter()
+        .map(|&v| c_e12_5(f64::from(v as f32)))
+        .collect()
+}
+
+/// C `%12.5E`: ` 1.23457E-04`.
+fn c_e12_5(value: f64) -> String {
+    let text = format!("{value:.5E}");
+    let (mantissa, exponent) = text.split_once('E').expect("exponent form");
+    let exponent: i32 = exponent.parse().expect("integer exponent");
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!("{:>12}", format!("{mantissa}E{sign}{:02}", exponent.abs()))
+}
+
+/// Current UTC date as `dd.month.yyyy` and time as `hh:mm:ss` (ccx writes local time;
+/// the values are informational only).
+fn date_and_time() -> (String, String) {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let mp = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (
+        format!("{day:02}.{}.{year}", MONTHS[month as usize - 1]),
+        format!(
+            "{:02}:{:02}:{:02}",
+            of_day / 3600,
+            of_day % 3600 / 60,
+            of_day % 60
+        ),
+    )
+}

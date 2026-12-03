@@ -1,11 +1,13 @@
 //! ccx-rs: a Rust reimplementation of CalculiX (linear static, solid elements).
-//! Usage: `ccx-rs -i job` reads `job.inp` and writes `job.dat`.
+//! Usage: `ccx-rs -i job` reads `job.inp` and writes `job.dat` and `job.frd`.
 
 mod analysis;
 mod constraints;
 mod dat;
 mod elements;
 mod error;
+mod error_estimator;
+mod frd;
 mod input;
 mod material;
 mod model;
@@ -35,18 +37,23 @@ fn run(args: Vec<String>) -> Result<()> {
     let deck = input::read_deck(&input_path)?;
 
     let mut dat = String::new();
+    let mut frd = frd::FrdWriter::new(&deck.model, &deck.heading);
     let mut total_time = 0.0;
     for (index, step) in deck.steps.iter().enumerate() {
         println!(" STEP {:>12}\n\n Static analysis was selected\n", index + 1);
         let result = analysis::solve_static_step(&deck.model, step, &FaerCholesky)?;
         total_time += step.time_period;
         dat::write_step(&mut dat, &deck.model, index + 1, total_time, step, &result);
+        frd.write_step(&deck.model, index + 1, total_time, step, &result);
     }
-    let dat_path = format!("{job}.dat");
-    std::fs::write(&dat_path, dat)
-        .map_err(|e| Error::Io(format!("cannot write {dat_path}: {e}")))?;
+    write_file(&format!("{job}.dat"), &dat)?;
+    write_file(&format!("{job}.frd"), &frd.finish())?;
     println!(" Job finished");
     Ok(())
+}
+
+fn write_file(path: &str, contents: &str) -> Result<()> {
+    std::fs::write(path, contents).map_err(|e| Error::Io(format!("cannot write {path}: {e}")))
 }
 
 /// Accepts `-i job` or `-i job.inp`, like ccx.

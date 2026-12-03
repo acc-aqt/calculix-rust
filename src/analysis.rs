@@ -141,9 +141,14 @@ fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
         .collect()
 }
 
-fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
+/// Elasticity of the element's material in global axes (rotated by its orientation, if any).
+pub fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
     let material = &model.materials[element.material.expect("validated section")];
-    material::isotropic(material.elastic.expect("validated elastic"))
+    let local = material::elasticity(&material.elastic.expect("validated elastic"));
+    match element.orientation {
+        Some(index) => material::rotate_to_global(&local, &model.orientations[index].axes),
+        None => local,
+    }
 }
 
 fn element_error(element: &Element, message: String) -> Error {

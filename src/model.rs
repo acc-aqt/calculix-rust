@@ -42,6 +42,8 @@ pub struct Element {
     pub nodes: Vec<NodeId>,
     /// Index into `Model::materials`, assigned by `*SOLID SECTION`.
     pub material: Option<usize>,
+    /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`.
+    pub orientation: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,11 +52,30 @@ pub struct IsotropicElastic {
     pub poissons_ratio: f64,
 }
 
+/// ccx elcon(1..9) order: D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313, D2323
+/// (material axes, engineering shear moduli for the last three).
+pub type OrthotropicConstants = [f64; 9];
+
+#[derive(Debug, Clone, Copy)]
+pub enum Elastic {
+    Isotropic(IsotropicElastic),
+    /// `TYPE=ORTHO`; `TYPE=ENGINEERING CONSTANTS` is converted to this form when read.
+    Orthotropic(OrthotropicConstants),
+}
+
 #[derive(Debug, Clone)]
 pub struct Material {
     pub name: String,
-    pub elastic: Option<IsotropicElastic>,
+    pub elastic: Option<Elastic>,
     pub density: Option<f64>,
+}
+
+/// Rectangular material axes (ccx transformatrix.f): columns of `axes` are the local unit
+/// vectors e1, e2, e3 in global coordinates.
+#[derive(Debug, Clone)]
+pub struct Orientation {
+    pub name: String,
+    pub axes: [[f64; 3]; 3],
 }
 
 /// Sets keep ccx semantics: input order, duplicates kept.
@@ -69,6 +90,7 @@ pub struct Model {
     /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
+    pub orientations: Vec<Orientation>,
     /// `*EQUATION` constraints in input order.
     pub equations: Vec<Equation>,
 }
@@ -136,6 +158,8 @@ pub enum ElementOutput {
 pub struct ElementPrint {
     pub set: String,
     pub output: ElementOutput,
+    /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
+    pub global: bool,
 }
 
 /// `.dat` print requests; ccx keeps node and element requests in one list (prlab) and
@@ -144,6 +168,20 @@ pub struct ElementPrint {
 pub enum PrintRequest {
     Node(NodePrint),
     Element(ElementPrint),
+}
+
+/// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
+/// TOSTRAIN, FORC, ERROR), independent of the request order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileRequests {
+    /// `*NODE FILE` U.
+    pub displacement: bool,
+    /// `*NODE FILE` RF.
+    pub reaction_force: bool,
+    /// `*EL FILE` S; also requests the stress error estimate (ERROR block), as in ccx.
+    pub stress: bool,
+    /// `*EL FILE` E.
+    pub strain: bool,
 }
 
 #[derive(Debug, Default)]
@@ -159,6 +197,7 @@ pub struct Step {
     /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).
     pub gravity: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
+    pub files: FileRequests,
 }
 
 #[derive(Debug)]
