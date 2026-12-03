@@ -1,0 +1,40 @@
+** Two stacked distorted C3D8, element 2 defined first: element results follow set order,
+** and node/element print requests are written interleaved in input order.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0.05,-0.1,1
+6,1.1,0,0.9
+7,1,1.2,1.1
+8,0,1,1
+9,0.1,0,2
+10,1,0.1,2.2
+11,1.2,1,2
+12,0,1.1,1.9
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+2,5,6,7,8,9,10,11,12
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*NSET,NSET=FIX
+1,2,3,4
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*STEP
+*STATIC
+*CLOAD
+11,1,3.
+10,3,-7.
+12,2,1.5
+*EL PRINT,ELSET=EALL
+E
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+S
+*END STEP

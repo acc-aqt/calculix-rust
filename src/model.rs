@@ -113,6 +113,26 @@ pub struct NodePrint {
     pub totals: Totals,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementOutput {
+    Stress,
+    Strain,
+}
+
+#[derive(Debug, Clone)]
+pub struct ElementPrint {
+    pub set: String,
+    pub output: ElementOutput,
+}
+
+/// `.dat` print requests; ccx keeps node and element requests in one list (prlab) and
+/// writes them in that order.
+#[derive(Debug, Clone)]
+pub enum PrintRequest {
+    Node(NodePrint),
+    Element(ElementPrint),
+}
+
 #[derive(Debug, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
@@ -120,7 +140,7 @@ pub struct Step {
     /// Zero-valued SPCs.
     pub fixed_dofs: BTreeSet<(NodeId, Dof)>,
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
-    pub node_prints: Vec<NodePrint>,
+    pub prints: Vec<PrintRequest>,
 }
 
 #[derive(Debug)]
