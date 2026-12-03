@@ -206,3 +206,43 @@ fn distorted_c3d6_beam_under_cload_face_pressures_then_gravity_matches_ccx() {
 fn distorted_c3d15_beam_with_curved_edges_under_cload_face_pressures_then_gravity_matches_ccx() {
     common::assert_deck_matches_ccx("c3d15_beam");
 }
+
+#[test]
+fn c3d20_beam_with_point_loads_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20_cload");
+}
+
+#[test]
+fn c3d20_beam_with_face_pressures_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20_pressure");
+}
+
+#[test]
+fn c3d20_beam_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20_gravity");
+}
+
+#[test]
+fn c3d20r_beam_with_point_loads_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20r_cload");
+}
+
+#[test]
+fn c3d20r_beam_with_face_pressures_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20r_pressure");
+}
+
+#[test]
+fn c3d20r_beam_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20r_gravity");
+}
+
+#[test]
+fn single_distorted_c3d20_with_face_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20_single_pressure");
+}
+
+#[test]
+fn single_distorted_orthotropic_c3d20r_with_orientation_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d20r_single_ortho");
+}

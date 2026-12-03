@@ -14,6 +14,8 @@ pub enum ElementType {
     C3D10,
     C3D6,
     C3D15,
+    C3D20,
+    C3D20R,
 }
 
 impl ElementType {
@@ -25,6 +27,8 @@ impl ElementType {
             "C3D10" => Some(ElementType::C3D10),
             "C3D6" => Some(ElementType::C3D6),
             "C3D15" => Some(ElementType::C3D15),
+            "C3D20" => Some(ElementType::C3D20),
+            "C3D20R" => Some(ElementType::C3D20R),
             _ => None,
         }
     }
@@ -36,6 +40,7 @@ impl ElementType {
             ElementType::C3D10 => 10,
             ElementType::C3D6 => 6,
             ElementType::C3D15 => 15,
+            ElementType::C3D20 | ElementType::C3D20R => 20,
         }
     }
 
@@ -45,6 +50,7 @@ impl ElementType {
             ElementType::C3D8 | ElementType::C3D8R => 6,
             ElementType::C3D4 | ElementType::C3D10 => 4,
             ElementType::C3D6 | ElementType::C3D15 => 5,
+            ElementType::C3D20 | ElementType::C3D20R => 6,
         }
     }
 }
