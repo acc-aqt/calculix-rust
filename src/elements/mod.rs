@@ -1,5 +1,6 @@
 //! Element kernels. Each element type provides its stiffness matrix in global
-//! coordinates, with DOFs ordered node-major (u1x, u1y, u1z, u2x, ...).
+//! coordinates, with DOFs ordered node-major (u1x, u1y, u1z, u2x, ...), and its strains at
+//! the integration points in ccx order.
 
 mod c3d8;
 
@@ -32,5 +33,17 @@ pub fn stiffness(
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+    }
+}
+
+/// Engineering strains (xx, yy, zz, xy, xz, yz) at each integration point, in ccx order,
+/// for node-major element displacements `u`.
+pub fn strains(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    u: &[f64],
+) -> std::result::Result<Vec<[f64; 6]>, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::strains(coords, u),
     }
 }

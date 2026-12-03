@@ -85,6 +85,22 @@ fn repeated_load_with_another_amplitude_in_one_step_is_an_input_error() {
 }
 
 #[test]
+fn unsupported_el_print_output_names_label_and_line() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,PEEQ\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("peeq", &deck), &["PEEQ", "line 24"]);
+}
+
+#[test]
+fn el_print_of_undefined_element_set_fails() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=NOPE\nS\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("noset", &deck), &["NOPE", "line 23"]);
+}
+
+#[test]
 fn missing_input_file_fails() {
     let dir = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))

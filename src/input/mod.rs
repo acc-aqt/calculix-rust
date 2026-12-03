@@ -6,8 +6,8 @@ mod loads;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Deck, Dof, Element, ElementType, IsotropicElastic, Material, Model, NodeId, NodeOutput,
-    NodePrint, Step, Totals,
+    Deck, Dof, Element, ElementOutput, ElementPrint, ElementType, IsotropicElastic, Material,
+    Model, NodeId, NodeOutput, NodePrint, PrintRequest, Step, Totals,
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, LoadDatabase};
@@ -37,7 +37,7 @@ fn processing_category(keyword: &str) -> Option<u8> {
         "*MATERIAL" | "*ELASTIC" => Some(3),
         "*AMPLITUDE" => Some(4),
         "*SOLIDSECTION" | "*BOUNDARY" | "*STEP" | "*STATIC" | "*CLOAD" | "*NODEPRINT"
-        | "*ENDSTEP" => Some(5),
+        | "*ELPRINT" | "*ENDSTEP" => Some(5),
         _ => None,
     }
 }
@@ -48,8 +48,9 @@ struct DeckReader {
     amplitudes: Amplitudes,
     /// Loads and BCs as currently defined; carried over from step to step.
     loads: LoadDatabase,
-    /// Print requests; the first `*NODE PRINT` of a step replaces them, else they carry over.
-    node_prints: Vec<NodePrint>,
+    /// Print requests in input order. The first `*NODE PRINT` (`*EL PRINT`) of a step
+    /// replaces the node (element) requests; otherwise they carry over.
+    prints: Vec<PrintRequest>,
     /// Sum of the periods of the finished steps.
     total_time: f64,
     steps: Vec<Step>,
@@ -60,6 +61,7 @@ struct OpenStep {
     time_period: f64,
     has_procedure: bool,
     node_print_seen: bool,
+    element_print_seen: bool,
 }
 
 impl DeckReader {
@@ -77,6 +79,7 @@ impl DeckReader {
             "*STATIC" => self.read_static(card),
             "*CLOAD" => self.read_cload(card),
             "*NODEPRINT" => self.read_node_print(card),
+            "*ELPRINT" => self.read_element_print(card),
             "*ENDSTEP" => self.read_end_step(card),
             other => unreachable!("keyword {other} passed the support check"),
         }
@@ -351,6 +354,7 @@ impl DeckReader {
             time_period: 1.0,
             has_procedure: false,
             node_print_seen: false,
+            element_print_seen: false,
         });
         Ok(())
     }
@@ -421,18 +425,56 @@ impl DeckReader {
                         return Err(data.error(format!("unsupported *NODE PRINT output {other}")));
                     }
                 };
-                prints.push(NodePrint {
+                prints.push(PrintRequest::Node(NodePrint {
                     set: set.clone(),
                     output,
                     totals,
-                });
+                }));
             }
         }
         let open = step_of(&mut self.open_step, card)?;
         if !std::mem::replace(&mut open.node_print_seen, true) {
-            self.node_prints.clear();
+            self.prints.retain(|p| !matches!(p, PrintRequest::Node(_)));
         }
-        self.node_prints.extend(prints);
+        self.prints.extend(prints);
+        Ok(())
+    }
+
+    fn read_element_print(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "GLOBAL"])?;
+        let set = card.required_param("ELSET")?.to_string();
+        if !self.model.element_sets.contains_key(&set) {
+            return Err(card.error(format!("element set {set} is not defined")));
+        }
+        // GLOBAL only matters for elements with an orientation, which are not supported yet.
+        if let Some(global) = card.param("GLOBAL")
+            && global != "YES"
+            && global != "NO"
+        {
+            return Err(card.error(format!("unsupported GLOBAL={global}")));
+        }
+        let mut prints = Vec::new();
+        for data in &card.data {
+            for label in data.fields.iter().filter(|f| !f.is_empty()) {
+                let output = match label.as_str() {
+                    "S" => ElementOutput::Stress,
+                    "E" => ElementOutput::Strain,
+                    other => {
+                        return Err(data.error(format!("unsupported *EL PRINT output {other}")));
+                    }
+                };
+                prints.push(PrintRequest::Element(ElementPrint {
+                    set: set.clone(),
+                    output,
+                }));
+            }
+        }
+        let open = step_of(&mut self.open_step, card)?;
+        if !std::mem::replace(&mut open.element_print_seen, true) {
+            self.prints
+                .retain(|p| !matches!(p, PrintRequest::Element(_)));
+        }
+        self.prints.extend(prints);
         Ok(())
     }
 
@@ -461,7 +503,7 @@ impl DeckReader {
                 step_time,
                 end_time,
             ),
-            node_prints: self.node_prints.clone(),
+            prints: self.prints.clone(),
         });
         self.loads
             .freeze_step_amplitudes(&self.amplitudes, step_time);
