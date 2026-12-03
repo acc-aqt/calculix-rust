@@ -1,4 +1,4 @@
-//! C3D8 patch test: a distorted 2x2x2 mesh of the unit cube under uniaxial tension must
+//! C3D8 and C3D8R patch test: a distorted 2x2x2 mesh of the unit cube under uniaxial tension must
 //! reproduce the exact linear displacement field (constant strain) of elasticity theory,
 //! and the exact constant stress and strain at every integration point.
 
@@ -49,13 +49,13 @@ fn nset(deck: &mut String, name: &str, pick: impl Fn(usize, usize, usize) -> boo
     writeln!(deck, "*NSET,NSET={name}\n{}", ids.join(",")).unwrap();
 }
 
-fn patch_deck(nu: f64, coords: &HashMap<usize, [f64; 3]>) -> String {
+fn patch_deck(element_type: &str, nu: f64, coords: &HashMap<usize, [f64; 3]>) -> String {
     let mut deck = String::from("*NODE,NSET=NALL\n");
     for id in 1..=27 {
         let [x, y, z] = coords[&id];
         writeln!(deck, "{id},{x},{y},{z}").unwrap();
     }
-    deck.push_str("*ELEMENT,TYPE=C3D8,ELSET=EALL\n");
+    writeln!(deck, "*ELEMENT,TYPE={element_type},ELSET=EALL").unwrap();
     for k in 0..2 {
         for j in 0..2 {
             for i in 0..2 {
@@ -94,9 +94,9 @@ fn patch_deck(nu: f64, coords: &HashMap<usize, [f64; 3]>) -> String {
     deck
 }
 
-fn assert_patch_reproduces_uniaxial_field(nu: f64) {
+fn assert_patch_reproduces_uniaxial_field(element_type: &str, points_per_element: usize, nu: f64) {
     let coords = coordinates();
-    let run = common::run_deck("patch", &patch_deck(nu, &coords));
+    let run = common::run_deck("patch", &patch_deck(element_type, nu, &coords));
     assert!(run.succeeded(), "ccx-rs failed:\n{}", run.stderr);
     let dat = run.dat();
 
@@ -139,7 +139,7 @@ fn assert_patch_reproduces_uniaxial_field(nu: f64) {
         ),
     ] {
         let block = dat.block(0, kind, "EALL");
-        assert_eq!(block.rows.len(), 8 * 8, "{kind}");
+        assert_eq!(block.rows.len(), 8 * points_per_element, "{kind}");
         let scale = exact[0];
         for row in &block.rows {
             for (got, want) in row.values.iter().zip(exact) {
@@ -157,10 +157,20 @@ fn assert_patch_reproduces_uniaxial_field(nu: f64) {
 
 #[test]
 fn distorted_c3d8_patch_reproduces_uniaxial_strain_without_poisson_coupling() {
-    assert_patch_reproduces_uniaxial_field(0.0);
+    assert_patch_reproduces_uniaxial_field("C3D8", 8, 0.0);
 }
 
 #[test]
 fn distorted_c3d8_patch_reproduces_uniaxial_strain_with_poisson_contraction() {
-    assert_patch_reproduces_uniaxial_field(0.3);
+    assert_patch_reproduces_uniaxial_field("C3D8", 8, 0.3);
+}
+
+#[test]
+fn distorted_c3d8r_patch_reproduces_uniaxial_strain_without_poisson_coupling() {
+    assert_patch_reproduces_uniaxial_field("C3D8R", 1, 0.0);
+}
+
+#[test]
+fn distorted_c3d8r_patch_reproduces_uniaxial_strain_with_poisson_contraction() {
+    assert_patch_reproduces_uniaxial_field("C3D8R", 1, 0.3);
 }
