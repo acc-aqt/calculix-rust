@@ -231,6 +231,9 @@ fn find_values_end(line: &str, tokens: &[&str]) -> Result<usize, String> {
 
 /// Spec accuracy gate per block (field, set, step): `max|a-b| <= 1e-6 max|b| + 1e-12`,
 /// plus structural equality of steps, block headers, row ids, layout and suffixes.
+/// A `total force` block is gated against the larger of its own magnitude and the reference
+/// `forces` (RF) of the same set in the step: on a set mixing free and fixed nodes the total
+/// cancels to round-off noise, whose size follows the reactions, not the total.
 pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
     if actual.steps.len() != reference.steps.len() {
         return Err(format!(
@@ -262,14 +265,26 @@ pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
             ));
         }
         for (ba, bb) in a.blocks.iter().zip(&b.blocks) {
-            compare_block(ba, bb)
+            compare_block(ba, bb, reaction_scale(b, bb))
                 .map_err(|e| format!("step {}, '{}' for set {}: {e}", a.step, bb.kind, bb.set))?;
         }
     }
     Ok(())
 }
 
-fn compare_block(a: &DatBlock, b: &DatBlock) -> Result<(), String> {
+/// Largest |RF| of the reference `forces` block for the set of a `total force` block, if any.
+fn reaction_scale(step: &DatStep, block: &DatBlock) -> f64 {
+    if block.kind != "total force (fx,fy,fz)" {
+        return 0.0;
+    }
+    step.blocks
+        .iter()
+        .filter(|b| b.kind == "forces (fx,fy,fz)" && b.set == block.set)
+        .flat_map(|b| b.rows.iter().flat_map(|r| r.values.iter()))
+        .fold(0.0, |max, v| max.max(v.abs()))
+}
+
+fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), String> {
     if (a.time - b.time).abs() > 1e-6 * b.time.abs() + 1e-12 {
         return Err(format!("time {} vs reference {}", a.time, b.time));
     }
@@ -295,7 +310,7 @@ fn compare_block(a: &DatBlock, b: &DatBlock) -> Result<(), String> {
             max_diff = max_diff.max((va - vb).abs());
         }
     }
-    let tolerance = 1e-6 * max_ref + 1e-12;
+    let tolerance = 1e-6 * max_ref.max(scale_floor) + 1e-12;
     if max_diff > tolerance {
         return Err(format!("max|a-b| = {max_diff:e} exceeds {tolerance:e}"));
     }

@@ -1,2 +1,4 @@
 # In-scope CalculiX test-suite decks that are ill-posed for a ccx comparison.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py.
+beampic ccx reference uses *STATIC,SOLVER=ITERATIVE CHOLESKY: converged only to ccx's iterative tolerance (U off by 1.5e-4 of max vs the 1e-6 gate); ccx-rs matches ccx's direct SPOOLES solve of the same deck to 3e-10 relative
+beampis ccx reference uses *STATIC,SOLVER=ITERATIVE SCALING: converged only to ccx's iterative tolerance (S off by 1.3e-6 of max); ccx-rs matches ccx's direct SPOOLES solve of the same deck to 2e-16 relative
