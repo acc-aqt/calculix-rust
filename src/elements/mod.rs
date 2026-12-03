@@ -92,5 +92,17 @@ pub fn strains(
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D4 => tet::extrapolate(Tet::Linear, at_points),
+        ElementType::C3D10 => tet::extrapolate(Tet::Quadratic, at_points),
+    }
+}
+
+/// Midside nodes as pairs of element-local corner indices (0-based), in node order after
+/// the corners; empty for linear elements.
+pub fn midside_edges(kind: ElementType) -> &'static [[usize; 2]] {
+    match kind {
+        ElementType::C3D8 => &[],
+        ElementType::C3D4 => tet::midside_edges(Tet::Linear),
+        ElementType::C3D10 => tet::midside_edges(Tet::Quadratic),
     }
 }

@@ -78,11 +78,7 @@ pub fn tri3_pressure(
 
 /// Nodal forces on a quadratic triangle face (shape6tri.f): corners 1-3, then midside
 /// nodes 4 (1-2), 5 (2-3), 6 (3-1).
-pub fn tri6_pressure(
-    nodes: &[[f64; 3]; 6],
-    pressure: f64,
-    points: &[FacePoint],
-) -> [[f64; 3]; 6] {
+pub fn tri6_pressure(nodes: &[[f64; 3]; 6], pressure: f64, points: &[FacePoint]) -> [[f64; 3]; 6] {
     let mut forces = [[0.0; 3]; 6];
     for &([xi, eta], weight) in points {
         let a = 1.0 - xi - eta;

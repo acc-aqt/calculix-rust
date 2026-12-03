@@ -31,7 +31,12 @@ const GAUSS_4: [Point; 4] = {
     const A: f64 = 0.138_196_601_125_011;
     const B: f64 = 0.585_410_196_624_968;
     const W: f64 = 0.041_666_666_666_667;
-    [([A, A, A], W), ([B, A, A], W), ([A, B, A], W), ([A, A, B], W)]
+    [
+        ([A, A, A], W),
+        ([B, A, A], W),
+        ([A, B, A], W),
+        ([A, A, B], W),
+    ]
 };
 
 impl Tet {
@@ -136,4 +141,51 @@ pub fn body_forces(
 /// Engineering strains at the integration points, in gauss3d4 / gauss3d5 order.
 pub fn strains(tet: Tet, coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     isoparametric::strains(&tet, tet.rule(), coords, u)
+}
+
+/// C3D10 midside nodes 5..10 as their edge corners (ccx extrapolate.f `nonei10`, 0-based).
+const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+
+/// ccx extrapolate.f `a4` literals: IP i (gauss3d5) to corner node i.
+const A4_DIAGONAL: f64 = 1.92705;
+const A4_OFF_DIAGONAL: f64 = -0.30902;
+
+/// Integration-point tensors extrapolated to the nodes (extrapolate.f): C3D4 copies its
+/// single point to all nodes; C3D10 applies `a4` to the corners and takes the mean of the
+/// two edge corners at each midside node.
+pub fn extrapolate(tet: Tet, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    match tet {
+        Tet::Linear => vec![at_points[0]; 4],
+        Tet::Quadratic => {
+            let mut nodes: Vec<[f64; 6]> = (0..4)
+                .map(|corner| {
+                    let mut value = [0.0; 6];
+                    for (ip, point) in at_points.iter().enumerate() {
+                        let weight = if ip == corner {
+                            A4_DIAGONAL
+                        } else {
+                            A4_OFF_DIAGONAL
+                        };
+                        for (v, p) in value.iter_mut().zip(point) {
+                            *v += weight * p;
+                        }
+                    }
+                    value
+                })
+                .collect();
+            for [a, b] in EDGES {
+                let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
+                nodes.push(mean);
+            }
+            nodes
+        }
+    }
+}
+
+/// Midside nodes of C3D10 as their two edge corners (0-based); empty for C3D4.
+pub fn midside_edges(tet: Tet) -> &'static [[usize; 2]] {
+    match tet {
+        Tet::Linear => &[],
+        Tet::Quadratic => &EDGES,
+    }
 }

@@ -63,7 +63,14 @@ fn tet_mesh(quadratic: bool) -> Mesh {
     let mut coords = grid_coordinates();
     let mut midside: HashMap<(usize, usize), usize> = HashMap::new();
     let mut elements = Vec::new();
-    let axes = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let axes = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
     for k in 0..2 {
         for j in 0..2 {
             for i in 0..2 {
