@@ -1,7 +1,7 @@
 //! Element kernels. Each element type provides, in global coordinates with DOFs ordered
 //! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, its strains at the
-//! integration points in ccx order, and the consistent nodal forces of a face pressure and
-//! of a body force.
+//! integration points in ccx order, the extrapolation of integration-point values to the
+//! nodes, and the consistent nodal forces of a face pressure and of a body force.
 
 mod c3d20;
 mod c3d8;
@@ -85,5 +85,13 @@ pub fn strains(
         ElementType::C3D8 => c3d8::strains(coords, u),
         ElementType::C3D20 => c3d20::strains(Integration::Full, coords, u),
         ElementType::C3D20R => c3d20::strains(Integration::Reduced, coords, u),
+    }
+}
+
+/// Tensors given at the integration points (ccx order) extrapolated to the element nodes
+/// exactly as ccx extrapolate.f does (before nodal averaging).
+pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    match kind {
+        ElementType::C3D8 => c3d8::extrapolate(at_points),
     }
 }

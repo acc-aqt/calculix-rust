@@ -2,9 +2,10 @@
 """Regenerate the stored ccx reference outputs used by `cargo test`.
 
 Runs the reference CalculiX binary on every tests/decks/*.inp (single-threaded, in a
-temp dir) and stores <name>.dat in tests/reference/, plus tests/reference/CCX_VERSION.
-A directory tests/decks/<name>/ (files for *INCLUDE) is copied next to the deck, so include
-paths are relative to the deck's directory, which is ccx's working directory.
+temp dir) and stores <name>.dat and <name>.frd in tests/reference/, plus
+tests/reference/CCX_VERSION. A directory tests/decks/<name>/ (files for *INCLUDE) is copied
+next to the deck, so include paths are relative to the deck's directory, which is ccx's
+working directory.
 
 Usage:  python3 scripts/regenerate_references.py [--ccx PATH]
 The ccx binary defaults to $CCX, else the calculix-bench micromamba env.
@@ -44,7 +45,8 @@ def run_deck(ccx: str, deck: Path) -> None:
         result = subprocess.run([ccx, "-i", deck.stem], cwd=tmp, env=env, capture_output=True, text=True)
         if result.returncode != 0:
             sys.exit(f"ccx failed on {deck.name} (exit {result.returncode}):\n{result.stdout}")
-        shutil.copy(Path(tmp) / f"{deck.stem}.dat", REFERENCE / f"{deck.stem}.dat")
+        for suffix in (".dat", ".frd"):
+            shutil.copy(Path(tmp) / f"{deck.stem}{suffix}", REFERENCE / f"{deck.stem}{suffix}")
 
 
 def main() -> None:
