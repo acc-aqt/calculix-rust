@@ -2,6 +2,7 @@
 //! Usage: `ccx-rs -i job` reads `job.inp` and writes `job.dat`.
 
 mod analysis;
+mod constraints;
 mod dat;
 mod elements;
 mod error;

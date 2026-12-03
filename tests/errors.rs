@@ -63,6 +63,90 @@ fn unsupported_element_type_names_type_and_line() {
     assert_fails_with(&common::run_deck("elem", &deck), &["S4", "line 10"]);
 }
 
+const FIXED_BOTTOM: &str = "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";
+
+#[test]
+fn undefined_amplitude_is_an_input_error() {
+    let deck =
+        format!("{MESH}{FIXED_BOTTOM}*STEP\n*STATIC\n*CLOAD,AMPLITUDE=NOPE\n7,3,1.\n*END STEP\n");
+    assert_fails_with(&common::run_deck("noamp", &deck), &["NOPE", "line 23"]);
+}
+
+#[test]
+fn repeated_load_with_another_amplitude_in_one_step_is_an_input_error() {
+    let deck = format!(
+        "{MESH}*AMPLITUDE,NAME=A\n0.,0.,1.,1.\n{FIXED_BOTTOM}*STEP\n*STATIC\n\
+         *CLOAD,AMPLITUDE=A\n7,3,1.\n*CLOAD\n7,3,1.\n*END STEP\n"
+    );
+    assert_fails_with(
+        &common::run_deck("twoamp", &deck),
+        &["amplitude", "line 27"],
+    );
+}
+
+const STEP: &str = "*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+
+#[test]
+fn equation_referencing_a_missing_node_names_node_and_line() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,99,3,-1.\n{STEP}");
+    assert_fails_with(&common::run_deck("eqnode", &deck), &["node 99", "line 20"]);
+}
+
+#[test]
+fn equation_with_too_few_terms_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n3\n7,3,1.,6,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqshort", &deck),
+        &["incomplete", "line 19"],
+    );
+}
+
+#[test]
+fn dependent_dof_used_by_two_equations_is_reported() {
+    let deck =
+        format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n2\n7,3,1.,8,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqtwice", &deck),
+        &["node 7 in direction 3", "two different equations"],
+    );
+}
+
+#[test]
+fn boundary_condition_on_a_dependent_dof_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n7,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqspc", &deck),
+        &["node 7 in direction 3", "boundary condition"],
+    );
+}
+
+#[test]
+fn cyclic_equations_are_reported() {
+    let deck =
+        format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-2.\n2\n6,3,1.,7,3,-2.\n{STEP}");
+    assert_fails_with(&common::run_deck("eqcycle", &deck), &["cyclic"]);
+}
+
+#[test]
+fn zero_coefficient_on_the_dependent_dof_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,0.,6,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqzero", &deck),
+        &["coefficient of the dependent DOF", "node 7"],
+    );
+}
+
+#[test]
+fn equation_inside_a_step_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n*STEP\n*STATIC\n*EQUATION\n2\n7,3,1.,6,3,-1.\n*END STEP\n"
+    );
+    assert_fails_with(
+        &common::run_deck("eqstep", &deck),
+        &["before the first *STEP"],
+    );
+}
+
 #[test]
 fn unsupported_el_print_output_names_label_and_line() {
     let deck = format!(

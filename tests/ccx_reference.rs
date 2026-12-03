@@ -13,6 +13,31 @@ fn c3d8_cantilever_matches_ccx() {
 }
 
 #[test]
+fn multistep_cload_and_boundary_persistence_and_op_new_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_op");
+}
+
+#[test]
+fn boundary_op_new_in_first_step_removes_model_data_spcs_like_ccx() {
+    common::assert_deck_matches_ccx("multistep_op_new_first_step");
+}
+
+#[test]
+fn amplitude_scaled_loads_and_prescribed_displacements_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_amplitude");
+}
+
+#[test]
+fn blocks_tied_by_equations_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_equation_tie");
+}
+
+#[test]
+fn face_coupled_to_reference_node_by_equations_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8_equation_coupling");
+}
+
+#[test]
 fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
     common::assert_deck_matches_ccx("c3d8_el_print_order");
 }
@@ -25,4 +50,14 @@ fn orthotropic_material_with_rotated_orientation_prints_local_axes_like_ccx() {
 #[test]
 fn engineering_constants_skew_and_isotropic_orientations_and_global_prints_match_ccx() {
     common::assert_deck_matches_ccx("c3d8_ortho_mixed_orientations");
+}
+
+#[test]
+fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
+    common::assert_deck_matches_ccx("multistep_print_persistence");
+}
+
+#[test]
+fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
+    common::assert_deck_matches_ccx("multistep_equation_prescribed");
 }

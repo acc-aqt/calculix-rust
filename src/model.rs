@@ -1,6 +1,6 @@
 //! Typed model and step data produced by the input reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 pub type NodeId = usize;
 pub type ElementId = usize;
@@ -78,6 +78,32 @@ pub struct Model {
     pub element_sets: HashMap<String, Vec<ElementId>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
+    /// `*EQUATION` constraints in input order.
+    pub equations: Vec<Equation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EquationTerm {
+    pub node: NodeId,
+    pub dof: Dof,
+    pub coefficient: f64,
+}
+
+/// Homogeneous linear multi-point constraint Σ cᵢ·uᵢ = 0. The first term is the
+/// dependent DOF, which is eliminated from the system (ccx convention).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Equation {
+    pub terms: Vec<EquationTerm>,
+}
+
+impl Equation {
+    pub fn dependent(&self) -> &EquationTerm {
+        &self.terms[0]
+    }
+
+    pub fn independents(&self) -> &[EquationTerm] {
+        &self.terms[1..]
+    }
 }
 
 impl Model {
@@ -135,8 +161,9 @@ pub enum PrintRequest {
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
-    /// Zero-valued SPCs.
-    pub fixed_dofs: BTreeSet<(NodeId, Dof)>,
+    /// SPCs active in the step with their end-of-step values (amplitudes applied).
+    pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
+    /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     pub prints: Vec<PrintRequest>,
 }
