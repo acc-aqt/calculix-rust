@@ -52,6 +52,86 @@ pub fn quad4_pressure(
     forces
 }
 
+/// ccx gauss2d4: 1-point triangle rule in area coordinates (xi, eta), ccx literals.
+pub const TRI_GAUSS_1: [FacePoint; 1] = [([0.333_333_333_333_333, 0.333_333_333_333_333], 0.5)];
+
+/// ccx gauss2d5: 3-point triangle rule, ccx literals.
+pub const TRI_GAUSS_3: [FacePoint; 3] = {
+    const A: f64 = 0.166_666_666_666_667;
+    const B: f64 = 0.666_666_666_666_667;
+    const W: f64 = 0.166_666_666_666_666;
+    [([A, A], W), ([B, A], W), ([A, B], W)]
+};
+
+/// Nodal forces on a linear triangle face (shape3tri.f, corners 1, 2, 3 at (0,0), (1,0),
+/// (0,1)): `f_a = -N_a p (t_xi x t_eta) w` summed over `points`.
+pub fn tri3_pressure(
+    corners: &[[f64; 3]; 3],
+    pressure: f64,
+    points: &[FacePoint],
+) -> [[f64; 3]; 3] {
+    let mut forces = [[0.0; 3]; 3];
+    for &([xi, eta], weight) in points {
+        let shape = [1.0 - xi - eta, xi, eta];
+        let derivatives = [[-1.0, -1.0], [1.0, 0.0], [0.0, 1.0]];
+        add_face_point(&mut forces, corners, &shape, &derivatives, pressure, weight);
+    }
+    forces
+}
+
+/// Nodal forces on a quadratic triangle face (shape6tri.f): corners 1-3, then midside
+/// nodes 4 (1-2), 5 (2-3), 6 (3-1).
+pub fn tri6_pressure(nodes: &[[f64; 3]; 6], pressure: f64, points: &[FacePoint]) -> [[f64; 3]; 6] {
+    let mut forces = [[0.0; 3]; 6];
+    for &([xi, eta], weight) in points {
+        let a = 1.0 - xi - eta;
+        let shape = [
+            a * (2.0 * a - 1.0),
+            xi * (2.0 * xi - 1.0),
+            eta * (2.0 * eta - 1.0),
+            4.0 * xi * a,
+            4.0 * xi * eta,
+            4.0 * eta * a,
+        ];
+        let derivatives = [
+            [1.0 - 4.0 * a, 1.0 - 4.0 * a],
+            [4.0 * xi - 1.0, 0.0],
+            [0.0, 4.0 * eta - 1.0],
+            [4.0 * (a - xi), -4.0 * xi],
+            [4.0 * eta, 4.0 * xi],
+            [-4.0 * eta, 4.0 * (a - eta)],
+        ];
+        add_face_point(&mut forces, nodes, &shape, &derivatives, pressure, weight);
+    }
+    forces
+}
+
+/// Adds one integration point's `-N_a p (t_xi x t_eta) w` to `forces`, given the face shape
+/// functions and their (xi, eta) derivatives at the point.
+fn add_face_point(
+    forces: &mut [[f64; 3]],
+    nodes: &[[f64; 3]],
+    shape: &[f64],
+    derivatives: &[[f64; 2]],
+    pressure: f64,
+    weight: f64,
+) {
+    let mut t_xi = [0.0; 3];
+    let mut t_eta = [0.0; 3];
+    for (&[dn_dxi, dn_deta], x) in derivatives.iter().zip(nodes) {
+        for j in 0..3 {
+            t_xi[j] += dn_dxi * x[j];
+            t_eta[j] += dn_deta * x[j];
+        }
+    }
+    let normal = cross(t_xi, t_eta);
+    for (force, n_a) in forces.iter_mut().zip(shape) {
+        for j in 0..3 {
+            force[j] -= n_a * pressure * normal[j] * weight;
+        }
+    }
+}
+
 /// ccx gauss2d3: 3x3 Gauss, xi fastest; weights are products of 5/9, 8/9, 5/9.
 pub const QUAD_GAUSS_3X3: [FacePoint; 9] = {
     const G: f64 = 0.774_596_669_241_483_4;
@@ -68,25 +148,12 @@ pub const QUAD_GAUSS_3X3: [FacePoint; 9] = {
 };
 
 /// Nodal forces on an 8-node serendipity quad face (shape8q.f: corners 1-4, then midsides
-/// 5(1-2) 6(2-3) 7(3-4) 8(4-1)): `f_a = -N_a p (t_xi x t_eta) w` summed over `points`.
+/// 5(1-2) 6(2-3) 7(3-4) 8(4-1)).
 pub fn quad8_pressure(nodes: &[[f64; 3]; 8], pressure: f64, points: &[FacePoint]) -> [[f64; 3]; 8] {
     let mut forces = [[0.0; 3]; 8];
     for &([xi, eta], weight) in points {
         let (shape, derivatives) = quad8_shape(xi, eta);
-        let mut t_xi = [0.0; 3];
-        let mut t_eta = [0.0; 3];
-        for ([dn_dxi, dn_deta], x) in derivatives.iter().zip(nodes) {
-            for j in 0..3 {
-                t_xi[j] += dn_dxi * x[j];
-                t_eta[j] += dn_deta * x[j];
-            }
-        }
-        let normal = cross(t_xi, t_eta);
-        for (force, n_a) in forces.iter_mut().zip(shape) {
-            for j in 0..3 {
-                force[j] -= n_a * pressure * normal[j] * weight;
-            }
-        }
+        add_face_point(&mut forces, nodes, &shape, &derivatives, pressure, weight);
     }
     forces
 }

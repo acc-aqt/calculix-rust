@@ -9,7 +9,8 @@ use crate::analysis::StepResult;
 use crate::elements;
 use crate::model::{ElementType, Model};
 
-/// Estimated stress error in percent, indexed by node id (zero for unused nodes).
+/// Estimated stress error in percent, indexed by node id (zero for unused nodes). Midside
+/// nodes get the mean of their edge corners, element by element (later elements win).
 pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     let mut relative_spread = vec![0.0_f64; model.nodes.len()];
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
@@ -26,9 +27,9 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
         }
     }
     for element in &model.elements {
-        for &[midside, a, b] in elements::midside_nodes(element.kind) {
-            let (a, b) = (element.nodes[a], element.nodes[b]);
-            error[element.nodes[midside]] = (error[a] + error[b]) / 2.0;
+        for (offset, [a, b]) in elements::midside_edges(element.kind).iter().enumerate() {
+            let midside = element.nodes[vertex_count(element.kind) + offset];
+            error[midside] = 0.5 * (error[element.nodes[*a]] + error[element.nodes[*b]]);
         }
     }
     error
@@ -36,7 +37,9 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
 
 fn vertex_count(kind: ElementType) -> usize {
     match kind {
-        ElementType::C3D8 | ElementType::C3D8R | ElementType::C3D20 | ElementType::C3D20R => 8,
+        ElementType::C3D8 | ElementType::C3D8R => 8,
+        ElementType::C3D4 | ElementType::C3D10 => 4,
+        ElementType::C3D20 | ElementType::C3D20R => 8,
     }
 }
 
@@ -50,6 +53,10 @@ fn error_percent(kind: ElementType, spread: f64) -> f64 {
                 85.324 * spread - 8.396
             }
         }
+        // errorestimator.f has no heuristic for C3D8R (and its single point has no spread).
+        ElementType::C3D8R => 0.0,
+        ElementType::C3D10 => 30.0 * spread,
+        ElementType::C3D4 => 0.0,
         ElementType::C3D20 => {
             if spread <= 0.26 {
                 5.115 * spread
@@ -64,8 +71,6 @@ fn error_percent(kind: ElementType, spread: f64) -> f64 {
                 74.318 * spread - 9.727
             }
         }
-        // errorestimator.f has no heuristic for C3D8R (and its single point has no spread).
-        ElementType::C3D8R => 0.0,
     }
 }
 

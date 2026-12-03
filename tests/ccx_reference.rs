@@ -118,6 +118,36 @@ fn equations_with_multistep_nonzero_prescribed_displacements_match_ccx() {
 }
 
 #[test]
+fn c3d4_beam_under_point_loads_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d4_cload");
+}
+
+#[test]
+fn c3d4_beam_under_surface_and_element_face_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d4_pressure");
+}
+
+#[test]
+fn c3d4_beam_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d4_gravity");
+}
+
+#[test]
+fn c3d10_beam_with_curved_edges_under_point_loads_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d10_cload");
+}
+
+#[test]
+fn c3d10_beam_with_curved_edges_under_surface_and_element_face_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d10_pressure");
+}
+
+#[test]
+fn c3d10_beam_with_curved_edges_under_gravity_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d10_gravity");
+}
+
+#[test]
 fn frd_mesh_blocks_sort_by_number_skip_orphan_nodes_and_number_materials_like_ccx() {
     common::assert_deck_matches_ccx("c3d8_frd_mesh_layout");
 }

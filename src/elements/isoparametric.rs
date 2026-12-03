@@ -1,26 +1,86 @@
-//! Generic isoparametric solid kernels (ccx e_c3d.f / resultsmech.f) over any node count:
-//! an element supplies its shape functions and integration rule, this module does the
-//! Jacobian, B matrix, stiffness, body forces and IP strains.
+//! Generic isoparametric solid kernels (ccx e_c3d.f, resultsmech.f) for any node count:
+//! an element supplies its integration rule and shape functions in natural coordinates.
+//! Strain order xx, yy, zz, xy, xz, yz with engineering shear; DOFs node-major.
 
 use super::ElementStiffness;
 use crate::material::ElasticityMatrix;
 
-/// A volume integration point: natural coordinates and weight.
-pub type VolumePoint = ([f64; 3], f64);
+/// An integration point: natural coordinates and weight.
+pub type Point = ([f64; 3], f64);
 
-/// Shape functions N(xi) and their natural derivatives dN/d(xi, eta, zeta).
-pub struct ShapeFunctions {
-    pub values: fn([f64; 3]) -> Vec<f64>,
-    pub derivatives: fn([f64; 3]) -> Vec<[f64; 3]>,
+/// Shape functions N and their natural derivatives dN/d(xi, eta, zeta) at a point.
+pub trait Shape {
+    fn values(&self, point: [f64; 3]) -> Vec<f64>;
+    fn derivatives(&self, point: [f64; 3]) -> Vec<[f64; 3]>;
 }
 
-/// Global derivatives dN/dx and det J at a natural point.
-fn global_derivatives(
-    shape: &ShapeFunctions,
+pub fn stiffness(
+    shape: &impl Shape,
+    rule: &[Point],
     coords: &[[f64; 3]],
-    point: [f64; 3],
+    d: &ElasticityMatrix,
+) -> Result<ElementStiffness, String> {
+    let size = 3 * coords.len();
+    let mut k = vec![0.0; size * size];
+    for &(point, weight) in rule {
+        let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
+        let b = b_matrix(&dn);
+        let db: Vec<Vec<f64>> = (0..6)
+            .map(|i| {
+                (0..size)
+                    .map(|c| (0..6).map(|j| d[i][j] * b[j][c]).sum::<f64>() * det * weight)
+                    .collect()
+            })
+            .collect();
+        for r in 0..size {
+            for c in 0..size {
+                k[r * size + c] += (0..6).map(|i| b[i][r] * db[i][c]).sum::<f64>();
+            }
+        }
+    }
+    Ok(ElementStiffness { size, values: k })
+}
+
+/// `f_a = sum_ip N_a * force_per_volume * det J * w`.
+pub fn body_forces(
+    shape: &impl Shape,
+    rule: &[Point],
+    coords: &[[f64; 3]],
+    force_per_volume: [f64; 3],
+) -> Result<Vec<f64>, String> {
+    let mut forces = vec![0.0; 3 * coords.len()];
+    for &(point, weight) in rule {
+        let (_, det) = global_derivatives(coords, &shape.derivatives(point))?;
+        for (a, n_a) in shape.values(point).into_iter().enumerate() {
+            for j in 0..3 {
+                forces[3 * a + j] += force_per_volume[j] * n_a * det * weight;
+            }
+        }
+    }
+    Ok(forces)
+}
+
+/// Engineering strains at the points of `rule`, in rule order.
+pub fn strains(
+    shape: &impl Shape,
+    rule: &[Point],
+    coords: &[[f64; 3]],
+    u: &[f64],
+) -> Result<Vec<[f64; 6]>, String> {
+    rule.iter()
+        .map(|&(point, _)| {
+            let (dn, _) = global_derivatives(coords, &shape.derivatives(point))?;
+            let b = b_matrix(&dn);
+            Ok(b.map(|row| row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()))
+        })
+        .collect()
+}
+
+/// Global derivatives dN/dx and det J; fails on a non-positive Jacobian like ccx.
+fn global_derivatives(
+    coords: &[[f64; 3]],
+    local: &[[f64; 3]],
 ) -> Result<(Vec<[f64; 3]>, f64), String> {
-    let local = (shape.derivatives)(point);
     // jacobian[i][j] = d x_j / d xi_i
     let mut jacobian = [[0.0; 3]; 3];
     for (dn, x) in local.iter().zip(coords) {
@@ -36,13 +96,7 @@ fn global_derivatives(
     }
     let global = local
         .iter()
-        .map(|dn| {
-            let mut g = [0.0; 3];
-            for (j, gj) in g.iter_mut().enumerate() {
-                *gj = (0..3).map(|i| inverse[j][i] * dn[i]).sum();
-            }
-            g
-        })
+        .map(|dn| [0, 1, 2].map(|j| (0..3).map(|i| inverse[j][i] * dn[i]).sum()))
         .collect();
     Ok((global, det))
 }
@@ -63,10 +117,10 @@ fn invert3(m: &[[f64; 3]; 3]) -> ([[f64; 3]; 3], f64) {
     (inverse, det)
 }
 
-/// Strain-displacement matrix (6 x 3n), engineering shear, order xx, yy, zz, xy, xz, yz.
+/// Strain-displacement matrix, 6 rows of `3 * nodes`.
 fn b_matrix(dn: &[[f64; 3]]) -> [Vec<f64>; 6] {
     let mut b: [Vec<f64>; 6] = std::array::from_fn(|_| vec![0.0; 3 * dn.len()]);
-    for (a, [dx, dy, dz]) in dn.iter().copied().enumerate() {
+    for (a, &[dx, dy, dz]) in dn.iter().enumerate() {
         let (ux, uy, uz) = (3 * a, 3 * a + 1, 3 * a + 2);
         b[0][ux] = dx;
         b[1][uy] = dy;
@@ -79,66 +133,4 @@ fn b_matrix(dn: &[[f64; 3]]) -> [Vec<f64>; 6] {
         b[5][uz] = dy;
     }
     b
-}
-
-/// `K = sum_ip B^T D B detJ w`.
-pub fn stiffness(
-    shape: &ShapeFunctions,
-    points: &[VolumePoint],
-    coords: &[[f64; 3]],
-    d: &ElasticityMatrix,
-) -> Result<ElementStiffness, String> {
-    let size = 3 * coords.len();
-    let mut k = vec![0.0; size * size];
-    for &(point, weight) in points {
-        let (dn, det) = global_derivatives(shape, coords, point)?;
-        let b = b_matrix(&dn);
-        let db: [Vec<f64>; 6] = std::array::from_fn(|i| {
-            (0..size)
-                .map(|c| (0..6).map(|j| d[i][j] * b[j][c]).sum::<f64>() * det * weight)
-                .collect()
-        });
-        for r in 0..size {
-            for c in 0..size {
-                k[r * size + c] += (0..6).map(|i| b[i][r] * db[i][c]).sum::<f64>();
-            }
-        }
-    }
-    Ok(ElementStiffness { size, values: k })
-}
-
-/// `f_a = sum_ip N_a f detJ w` for a uniform force per unit volume.
-pub fn body_forces(
-    shape: &ShapeFunctions,
-    points: &[VolumePoint],
-    coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
-) -> Result<Vec<f64>, String> {
-    let mut forces = vec![0.0; 3 * coords.len()];
-    for &(point, weight) in points {
-        let (_, det) = global_derivatives(shape, coords, point)?;
-        for (a, n_a) in (shape.values)(point).into_iter().enumerate() {
-            for j in 0..3 {
-                forces[3 * a + j] += force_per_volume[j] * n_a * det * weight;
-            }
-        }
-    }
-    Ok(forces)
-}
-
-/// Engineering strains at the integration points, in rule order.
-pub fn strains(
-    shape: &ShapeFunctions,
-    points: &[VolumePoint],
-    coords: &[[f64; 3]],
-    u: &[f64],
-) -> Result<Vec<[f64; 6]>, String> {
-    points
-        .iter()
-        .map(|&(point, _)| {
-            let (dn, _) = global_derivatives(shape, coords, point)?;
-            let b = b_matrix(&dn);
-            Ok(b.map(|row| row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()))
-        })
-        .collect()
 }

@@ -3,7 +3,7 @@
 //! hourglass control and 2x2 face pressure (gauss2d2) (e_c3d.f).
 
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3};
-use super::isoparametric::{self, ShapeFunctions, VolumePoint};
+use super::isoparametric::{self, Point, Shape};
 use super::{ElementStiffness, c3d8};
 use crate::material::ElasticityMatrix;
 
@@ -50,13 +50,20 @@ const FACES: [[usize; 8]; 6] = [
     [3, 0, 4, 7, 11, 16, 15, 19],
 ];
 
-const SHAPE: ShapeFunctions = ShapeFunctions {
-    values: shape_functions,
-    derivatives: local_derivatives,
-};
+struct Hex20;
+
+impl Shape for Hex20 {
+    fn values(&self, point: [f64; 3]) -> Vec<f64> {
+        shape_functions(point)
+    }
+
+    fn derivatives(&self, point: [f64; 3]) -> Vec<[f64; 3]> {
+        local_derivatives(point)
+    }
+}
 
 /// Tensor-product Gauss rule, xi fastest, then eta, then zeta (gauss3d2 / gauss3d3).
-fn integration_points(integration: Integration) -> Vec<VolumePoint> {
+fn integration_points(integration: Integration) -> Vec<Point> {
     let g3 = 0.6f64.sqrt();
     let g2 = 1.0 / 3f64.sqrt();
     let rule: &[(f64, f64)] = match integration {
@@ -137,7 +144,7 @@ pub fn stiffness(
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
 ) -> Result<ElementStiffness, String> {
-    isoparametric::stiffness(&SHAPE, &integration_points(integration), coords, d)
+    isoparametric::stiffness(&Hex20, &integration_points(integration), coords, d)
 }
 
 pub fn pressure_forces(
@@ -162,7 +169,7 @@ pub fn body_forces(
     force_per_volume: [f64; 3],
 ) -> Result<Vec<f64>, String> {
     isoparametric::body_forces(
-        &SHAPE,
+        &Hex20,
         &integration_points(integration),
         coords,
         force_per_volume,
@@ -174,23 +181,23 @@ pub fn strains(
     coords: &[[f64; 3]],
     u: &[f64],
 ) -> Result<Vec<[f64; 6]>, String> {
-    isoparametric::strains(&SHAPE, &integration_points(integration), coords, u)
+    isoparametric::strains(&Hex20, &integration_points(integration), coords, u)
 }
 
-/// Midside nodes and the two corners of their edge, 0-based (extrapolate.f `nonei20`).
-pub const MIDSIDE_EDGES: [[usize; 3]; 12] = [
-    [8, 0, 1],
-    [9, 1, 2],
-    [10, 2, 3],
-    [11, 3, 0],
-    [12, 4, 5],
-    [13, 5, 6],
-    [14, 6, 7],
-    [15, 7, 4],
-    [16, 0, 4],
-    [17, 1, 5],
-    [18, 2, 6],
-    [19, 3, 7],
+/// Corners of the edges of midside nodes 9..20, 0-based (extrapolate.f `nonei20`).
+pub const MIDSIDE_EDGES: [[usize; 2]; 12] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
 ];
 
 /// ccx extrapolate.f `a27`: 3x3x3 integration points to all 20 nodes, literal values,
@@ -238,7 +245,7 @@ pub fn extrapolate(integration: Integration, at_points: &[[f64; 6]]) -> Vec<[f64
             .collect(),
         Integration::Reduced => {
             let mut nodal = c3d8::extrapolate(at_points);
-            for [_, a, b] in MIDSIDE_EDGES {
+            for [a, b] in MIDSIDE_EDGES {
                 let mean = std::array::from_fn(|k| (nodal[a][k] + nodal[b][k]) / 2.0);
                 nodal.push(mean);
             }
