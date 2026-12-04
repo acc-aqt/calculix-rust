@@ -14,10 +14,10 @@ const PHASES: [&str; 8] = [
 ];
 
 /// Value of the `--timing` report line `name`, e.g. `   assemble      0.001234`.
-fn report_value(stdout: &str, name: &str) -> f64 {
-    let report = stdout
+fn report_value(stderr: &str, name: &str) -> f64 {
+    let report = stderr
         .split_once(" ccx-rs timing")
-        .unwrap_or_else(|| panic!("no timing report in stdout:\n{stdout}"))
+        .unwrap_or_else(|| panic!("no timing report on stderr:\n{stderr}"))
         .1;
     report
         .lines()
@@ -32,9 +32,10 @@ fn report_value(stdout: &str, name: &str) -> f64 {
 fn timing_flag_reports_every_phase_and_keeps_results_unchanged() {
     let run = common::run_stored_deck_with("c3d20r_pressure", &["--timing"], &[]);
     common::assert_run_matches_ccx("c3d20r_pressure", &run);
+    assert!(!run.stdout.contains("ccx-rs timing"), "{}", run.stdout);
     let phases: Vec<f64> = PHASES
         .iter()
-        .map(|p| report_value(&run.stdout, p))
+        .map(|p| report_value(&run.stderr, p))
         .collect();
     assert!(phases.iter().all(|&t| t >= 0.0), "{phases:?}");
     let (total, parts) = phases.split_last().unwrap();
@@ -48,7 +49,7 @@ fn timing_flag_reports_every_phase_and_keeps_results_unchanged() {
 fn no_timing_report_without_the_flag() {
     let run = common::run_stored_deck("c3d8_single_cload");
     assert!(run.succeeded(), "{}", run.stderr);
-    assert!(!run.stdout.contains("ccx-rs timing"), "{}", run.stdout);
+    assert!(!run.stderr.contains("ccx-rs timing"), "{}", run.stderr);
 }
 
 #[test]
@@ -61,7 +62,7 @@ fn solver_threads_follow_omp_num_threads() {
         );
         common::assert_run_matches_ccx("c3d10_gravity", &run);
         assert_eq!(
-            report_value(&run.stdout, "threads"),
+            report_value(&run.stderr, "threads"),
             threads.parse::<f64>().unwrap()
         );
     }

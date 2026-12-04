@@ -58,14 +58,15 @@ def cases(kinds, sizes, real):
 
 
 def run_once(exe, workdir, threads, timing):
-    """One run under /usr/bin/time -l: (stdout, peak RSS in MB). Raises on failure."""
+    """One run under /usr/bin/time -l: (stdout, stderr, peak RSS in MB). Raises on failure.
+    ccx-rs prints its --timing report on stderr, followed by /usr/bin/time's lines."""
     command = ["/usr/bin/time", "-l", str(exe), "-i", "job"] + (["--timing"] if timing else [])
     env = dict(os.environ, OMP_NUM_THREADS=str(threads))
     result = subprocess.run(command, cwd=workdir, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"{exe} failed ({result.returncode}): {result.stderr[-500:]}")
     rss = re.search(r"(\d+)\s+maximum resident set size", result.stderr)
-    return result.stdout, int(rss.group(1)) / 2**20
+    return result.stdout, result.stderr, int(rss.group(1)) / 2**20
 
 
 def equations(ccx_stdout):
@@ -73,10 +74,16 @@ def equations(ccx_stdout):
     return int(match.group(1)) if match else ""
 
 
-def phase_times(stdout):
-    report = stdout.split(" ccx-rs timing", 1)[1]
-    values = dict(line.split()[:2] for line in report.splitlines()[1:] if line.strip())
-    return {name: values[name] for name in PHASES + ["nnz_l"]}
+def phase_times(stderr):
+    """Phase seconds and nnz_l from the `--timing` report (other stderr lines are ignored)."""
+    report = stderr.split(" ccx-rs timing", 1)[1]
+    names = PHASES + ["nnz_l"]
+    values = {}
+    for line in report.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 2 and fields[0] in names:
+            values.setdefault(fields[0], fields[1])
+    return {name: values[name] for name in names}
 
 
 def agreement(workdir, reference):
@@ -113,7 +120,7 @@ def measure(case, kind, source, deck, args, write_row):
     base = args.work / case
     reference = base / "reference"
     prepare(reference, deck)
-    reference_stdout, reference_rss = run_once(args.reference, reference, 1, timing=False)
+    reference_stdout, reference_stderr, reference_rss = run_once(args.reference, reference, 1, timing=False)
     nodes = len(re.findall(r"^\d+\s*,", deck.split("*ELEMENT")[0], re.MULTILINE))
     common = {"case": case, "kind": kind, "source": source, "nodes": nodes, "dofs": 3 * nodes,
               "equations": equations(reference_stdout)}
@@ -122,13 +129,13 @@ def measure(case, kind, source, deck, args, write_row):
             workdir = base / f"{solver}_t{threads}"
             row = dict(common, solver=solver, threads=threads)
             if solver == "ccx" and threads == 1 and args.ccx == args.reference:
-                workdir, stdout, rss = reference, reference_stdout, reference_rss
+                workdir, stderr, rss = reference, reference_stderr, reference_rss
             else:
                 prepare(workdir, deck)
-                stdout, rss = run_once(exe, workdir, threads, timing=solver == "ccx-rs")
+                _, stderr, rss = run_once(exe, workdir, threads, timing=solver == "ccx-rs")
             row["peak_rss_mb"] = f"{rss:.1f}"
             if solver == "ccx-rs":
-                times = phase_times(stdout)
+                times = phase_times(stderr)
                 row.update(times)
             row["verified"] = agreement(workdir, reference)
             if row["verified"] == "yes":

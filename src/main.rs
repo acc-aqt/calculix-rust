@@ -1,6 +1,6 @@
 //! ccx-rs: a Rust reimplementation of CalculiX (linear static, solid elements).
 //! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat` and `job.frd`;
-//! `--timing` prints wall-clock time per phase. The solver uses `OMP_NUM_THREADS` threads
+//! `--timing` prints wall-clock time per phase to stderr. The solver uses `OMP_NUM_THREADS` threads
 //! (default: all cores), like ccx.
 //! `ccx-rs --check -i job` only reads the deck: exit 0 iff it is within the supported
 //! feature set (nothing is solved or written).
@@ -83,7 +83,7 @@ fn run(args: Vec<String>) -> Result<()> {
     })?;
     println!(" Job finished");
     if options.timing {
-        print!("\n{}", times.report(threads, start.elapsed()));
+        eprint!("\n{}", times.report(threads, start.elapsed()));
     }
     Ok(())
 }
