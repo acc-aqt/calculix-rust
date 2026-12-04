@@ -1,5 +1,5 @@
 """Generate the coarse analytical-benchmark decks used by `cargo test` (#16):
-tests/decks/{cantilever,gravity_bar,lame}_<type>_n<level>.inp, from bench/benchmarks.py.
+tests/decks/<benchmark>_<type>_n<level>.inp (#16, #17 Lame, #18 NAFEMS), from bench/benchmarks.py.
 
 Usage: python3 scripts/gen_benchmark_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -11,7 +11,9 @@ from benchmarks import BENCHMARKS  # noqa: E402
 
 DECKS = [("cantilever", "C3D8", 2), ("cantilever", "C3D8", 4), ("cantilever", "C3D20R", 2),
          ("cantilever", "C3D10", 1), ("gravity_bar", "C3D20", 1), ("gravity_bar", "C3D15", 1),
-         ("lame", "C3D20", 4), ("lame", "C3D8", 4), ("lame", "C3D8", 8)]
+         ("lame", "C3D20", 4), ("lame", "C3D8", 4), ("lame", "C3D8", 8),
+         ("nafems_le1", "C3D20", 4), ("nafems_le1", "C3D8", 4), ("nafems_le10", "C3D20", 2),
+         ("nafems_le10", "C3D10", 1)]
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])

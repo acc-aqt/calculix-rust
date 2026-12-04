@@ -28,7 +28,6 @@ from benchmarks import BENCHMARKS
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
-FINEST_LIMIT = 0.01
 RATE_SLACK = 0.3
 # Expected asymptotic rate of |error| in the element size h, by element order.
 EXPECTED_RATE = {("displacement", False): 2.0, ("displacement", True): 3.0,
@@ -64,6 +63,10 @@ EXCEPTIONS = {
         f"and u_r at the same nodes meet both criteria"
        for kind, finest, needed in (("C3D8", "1.81%", 230), ("C3D8R", "1.04%", 135),
                                     ("C3D4", "1.17%", 150), ("C3D6", "1.30%", 170))},
+    ("nafems_le10", "C3D4", "syy_at_D"):
+        "linear tetrahedra in plate bending (constant strain through each element, shear "
+        "locking): error +48.7, +23.3, +7.9, +2.3% at n=2..16 with the rate rising to 1.8; "
+        "under 2% needs n=32 (~620k DOF), beyond the finest linear level (82k DOF)",
 }
 
 
@@ -112,18 +115,20 @@ def summarize(rows):
     summary = []
     for (bench, kind, quantity), series in groups.items():
         series.sort(key=lambda r: r["level"])
-        family = BENCHMARKS[bench].quantities[quantity]
-        expected = EXPECTED_RATE[(family, kind in meshing.QUADRATIC)]
+        benchmark = BENCHMARKS[bench]
+        family = benchmark.quantities[quantity]
+        expected = EXPECTED_RATE[(family, kind in meshing.QUADRATIC)] if benchmark.rate_criterion else None
         rate = observed_rate(series, NOISE_FLOOR[family])
         finest = series[-1]["error_ccx_rs"]
-        accurate = abs(finest) <= FINEST_LIMIT
+        accurate = abs(finest) <= benchmark.finest_limit
         exception = EXCEPTIONS.get((bench, kind, quantity), "")
         summary.append({
             "benchmark": bench, "element": kind, "quantity": quantity,
             "levels": " ".join(str(r["level"]) for r in series), "finest_dof": series[-1]["dof"],
-            "expected_rate": expected, "observed_rate": "exact" if rate is None else f"{rate:.2f}",
-            "rate_ok": rate is None or rate >= expected - RATE_SLACK,
-            "finest_error": finest, "finest_ok": accurate,
+            "expected_rate": "" if expected is None else expected,
+            "observed_rate": "exact" if rate is None else f"{rate:.2f}",
+            "rate_ok": rate is None or expected is None or rate >= expected - RATE_SLACK,
+            "finest_error": finest, "finest_limit": benchmark.finest_limit, "finest_ok": accurate,
             "max_ccx_rs_vs_ccx_error_diff": max(abs(r["error_ccx_rs"] - r["error_ccx"]) for r in series),
             "outputs_agree": all(r["outputs_agree"] for r in series),
             "exception": exception})
@@ -184,7 +189,7 @@ def main():
         failed |= not ok
         verdict = "ok" if criteria and s["outputs_agree"] else "waived" if ok else "FAIL"
         print(f"{s['benchmark']:12} {s['element']:7} {s['quantity']:17} {s['observed_rate']:>6} "
-              f"{s['expected_rate']:4.1f} {s['finest_error']:+11.3e}  {str(s['outputs_agree']):5}  {verdict}")
+              f"{s['expected_rate']!s:>4} {s['finest_error']:+11.3e}  {str(s['outputs_agree']):5}  {verdict}")
     print(f"\nwrote {out / 'accuracy.csv'} and {out / 'accuracy_summary.csv'}")
     sys.exit(1 if failed else 0)
 
