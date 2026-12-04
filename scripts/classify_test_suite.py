@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Classify the CalculiX test suite and store ccx 2.24 references for the in-scope decks.
+
+Every <suite>/*.inp is copied (with its *INCLUDE files) into a temp dir and checked with
+`ccx-rs --check -i <deck>`, so "in scope" is whatever ccx-rs itself accepts: coverage grows
+when a feature lands and this script is re-run. A deck that fails the check is unsupported,
+with ccx-rs's first error message as the reason. Decks listed in tests/suite/excluded.txt are
+in scope but ill-posed for a ccx comparison and are skipped (the file gives the reasons).
+
+For every remaining in-scope deck this writes
+  tests/suite/decks/<deck>/      the unmodified deck and its include files (the job dir)
+  tests/suite/reference/<deck>.dat, .frd   ccx 2.24 output (single-threaded)
+and tests/suite/classification.txt (one line per deck plus a summary). Both directories are
+owned by this script: decks are re-copied on every run, references of decks no longer in
+scope are deleted, and a reference is rewritten only if more than ccx's run stamps changed.
+
+Usage:  python3 scripts/classify_test_suite.py [--suite DIR] [--ccx PATH] [--ccx-rs PATH]
+The suite defaults to $CCX_TEST_SUITE, else ~/SoftwareProjects/calculix/test; ccx-rs defaults
+to a fresh `cargo build --release` binary; ccx as in regenerate_references.py.
+"""
+
+import argparse
+import collections
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from regenerate_references import (  # noqa: E402
+    DEFAULT_CCX,
+    EXPECTED_VERSION,
+    REPO,
+    ccx_version,
+    store_reference,
+)
+
+SUITE_DIR = REPO / "tests" / "suite"
+DECKS = SUITE_DIR / "decks"
+REFERENCE = SUITE_DIR / "reference"
+EXCLUDED = SUITE_DIR / "excluded.txt"
+CLASSIFICATION = SUITE_DIR / "classification.txt"
+DEFAULT_SUITE = Path.home() / "SoftwareProjects/calculix/test"
+INCLUDE = re.compile(r"^\s*\*\s*INCLUDE\s*,(.*)$", re.IGNORECASE)
+INPUT = re.compile(r"INPUT\s*=\s*\"?([^,\"]+)\"?", re.IGNORECASE)
+ERROR_PREFIX = re.compile(r"^\*ERROR reading input, line \d+ of [^:]+: ")
+
+
+def read_list(path: Path) -> dict[str, str]:
+    """`name  reason` lines; blank lines and `#` comments are ignored."""
+    entries = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, _, reason = line.partition(" ")
+            entries[name] = reason.strip()
+    return entries
+
+
+def include_files(suite: Path, deck: Path) -> list[Path]:
+    """Files named by *INCLUDE, recursively; paths are relative to the suite dir (ccx's CWD)."""
+    found, pending = [], [deck]
+    while pending:
+        text = pending.pop().read_text(errors="replace")
+        for line in text.splitlines():
+            match = INCLUDE.match(line)
+            name = match and INPUT.search(match.group(1))
+            if name:
+                relative = Path(name.group(1).strip())
+                if (suite / relative).is_file() and relative not in found:
+                    found.append(relative)
+                    pending.append(suite / relative)
+    return found
+
+
+def stage(suite: Path, deck: Path, target: Path) -> None:
+    shutil.copy(deck, target / deck.name)
+    for relative in include_files(suite, deck):
+        (target / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(suite / relative, target / relative)
+
+
+def check(ccx_rs: str, suite: Path, deck: Path) -> str | None:
+    """None if ccx-rs accepts the deck, else the reason (first error line, location stripped)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        stage(suite, deck, Path(tmp))
+        result = subprocess.run(
+            [ccx_rs, "--check", "-i", deck.stem], cwd=tmp, capture_output=True, text=True
+        )
+    if result.returncode == 0:
+        return None
+    first = (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[0]
+    return ERROR_PREFIX.sub("", first)
+
+
+def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
+    """Runs ccx in a copy of the job dir and stores the references; returns an error or None."""
+    env = dict(os.environ, OMP_NUM_THREADS="1")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / name
+        shutil.copytree(job_dir, work)
+        result = subprocess.run([ccx, "-i", name], cwd=work, env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            return f"ccx 2.24 fails (exit {result.returncode})"
+        for suffix in (".dat", ".frd"):
+            store_reference(work / f"{name}{suffix}", REFERENCE / f"{name}{suffix}")
+    return None
+
+
+def build_ccx_rs() -> str:
+    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=REPO, check=True)
+    return str(REPO / "target" / "release" / "ccx-rs")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--suite", default=os.environ.get("CCX_TEST_SUITE", str(DEFAULT_SUITE)))
+    parser.add_argument("--ccx", default=os.environ.get("CCX", str(DEFAULT_CCX)))
+    parser.add_argument("--ccx-rs", dest="ccx_rs")
+    args = parser.parse_args()
+
+    version = ccx_version(args.ccx)
+    if version != EXPECTED_VERSION:
+        sys.exit(f"reference binary must be ccx {EXPECTED_VERSION}, found {version}")
+    ccx_rs = args.ccx_rs or build_ccx_rs()
+    suite = Path(args.suite)
+    decks = sorted(suite.glob("*.inp"))
+    if not decks:
+        sys.exit(f"no *.inp decks in {suite}")
+    excluded = read_list(EXCLUDED)
+
+    shutil.rmtree(DECKS, ignore_errors=True)
+    REFERENCE.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for deck in decks:
+        name = deck.stem
+        reason = check(ccx_rs, suite, deck)
+        if reason is not None:
+            rows.append((name, "unsupported", reason))
+        elif name in excluded:
+            rows.append((name, "excluded", excluded[name]))
+        else:
+            job_dir = DECKS / name
+            job_dir.mkdir(parents=True)
+            stage(suite, deck, job_dir)
+            failure = run_ccx(args.ccx, job_dir, name)
+            if failure:
+                shutil.rmtree(job_dir)
+                rows.append((name, "excluded", failure))
+            else:
+                rows.append((name, "in-scope", ""))
+        print(f"  {name:<40} {rows[-1][1]:<12} {rows[-1][2]}")
+    (REFERENCE / "CCX_VERSION").write_text(f"CalculiX Version {version}\n")
+    in_scope = {name for name, status, _ in rows if status == "in-scope"}
+    for stale in REFERENCE.glob("*.*"):
+        if stale.suffix in (".dat", ".frd") and stale.stem not in in_scope:
+            stale.unlink()
+    write_classification(rows, set(excluded) - {d.stem for d in decks})
+
+
+def write_classification(rows, unknown_exclusions) -> None:
+    counts = collections.Counter(status for _, status, _ in rows)
+    reasons = collections.Counter(r for _, s, r in rows if s == "unsupported")
+    lines = [
+        "# Generated by scripts/classify_test_suite.py -- do not edit.",
+        f"# decks: {len(rows)}  in-scope: {counts['in-scope']}  excluded: {counts['excluded']}"
+        f"  unsupported: {counts['unsupported']}",
+        "# top unsupported reasons:",
+        *(f"#   {n:4d}  {reason}" for reason, n in reasons.most_common(15)),
+        *(f"{name}\t{status}\t{reason}".rstrip() for name, status, reason in rows),
+    ]
+    CLASSIFICATION.write_text("\n".join(lines) + "\n")
+    print("\n".join(line for line in lines[1:] if line.startswith("#")))
+    if unknown_exclusions:
+        print(f"WARNING: excluded.txt names decks not in the suite: {sorted(unknown_exclusions)}")
+
+
+if __name__ == "__main__":
+    main()

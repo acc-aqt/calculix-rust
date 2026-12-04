@@ -1,0 +1,33 @@
+benchmark,element,quantity,levels,finest_dof,expected_rate,observed_rate,rate_ok,finest_error,finest_ok,max_ccx_rs_vs_ccx_error_diff,outputs_agree,exception
+cantilever,C3D8,root_stress,2 4 8 16,70227,1.0,1.30,True,0.008320000000000011,True,0.0,True,
+cantilever,C3D8,tip_deflection,2 4 8 16,70227,2.0,1.99,True,-0.0019462890625001304,True,0.0,True,
+cantilever,C3D8R,root_stress,2 4 8 16,70227,1.0,0.95,True,0.06594999999999997,False,0.0,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the root top fibre is the stress at (h/2, H/2-h/2): a first-order offset of about h/H (6.6% at n=16; rate 1 as expected)"
+cantilever,C3D8R,tip_deflection,2 4 8 16,70227,2.0,2.01,True,0.002420234375000093,True,0.0,True,
+cantilever,C3D20,root_stress,1 2 4 8,37395,2.0,2.05,True,6.725490196079894e-05,True,0.0,True,
+cantilever,C3D20,tip_deflection,1 2 4 8,37395,3.0,3.75,True,-5.078124999603924e-07,True,0.0,True,
+cantilever,C3D20R,root_stress,2 4 8,37395,2.0,exact,True,3.666666666670911e-05,True,0.0,True,
+cantilever,C3D20R,tip_deflection,2 4 8,37395,3.0,3.01,True,-9.765624994859806e-08,True,0.0,True,
+cantilever,C3D4,root_stress,2 4 8 16,70227,1.0,1.68,True,0.020924901960784306,False,0.0,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+cantilever,C3D4,tip_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013228770680147117,False,0.0,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+cantilever,C3D10,root_stress,1 2 4 8,70227,2.0,2.04,True,0.0005168627450980238,True,0.0,True,
+cantilever,C3D10,tip_deflection,1 2 4 8,70227,3.0,3.79,True,-1.7382812499957753e-06,True,0.0,True,
+cantilever,C3D6,root_stress,2 4 8 16,70227,1.0,1.68,True,0.020476666666666612,False,0.0,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+cantilever,C3D6,tip_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013253066406250133,False,0.0,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+cantilever,C3D15,root_stress,1 2 4 8,46035,2.0,2.04,True,0.0004966666666665939,True,0.0,True,
+cantilever,C3D15,tip_deflection,1 2 4 8,46035,3.0,3.92,True,-1.7382812499957753e-06,True,0.0,True,
+gravity_bar,C3D8,support_stress,2 4 8 16,56355,1.0,1.00,True,-0.010557276144841185,False,0.0,True,"first-order nodal stress on the supported face, error 0.169/n exactly halving: 1.06% at n=16, below 1% from n=17"
+gravity_bar,C3D8,tip_displacement,2 4 8 16,56355,2.0,1.58,False,-0.00015618334073466531,True,0.0,True,"pre-asymptotic at a section corner: successive rates 1.10, 1.42, 1.58 rising toward 2; error already 0.016% at n=16"
+gravity_bar,C3D8R,support_stress,2 4 8 16,56355,1.0,1.00,True,-0.00781407247251921,True,0.0,True,
+gravity_bar,C3D8R,tip_displacement,2 4 8 16,56355,2.0,1.70,True,-3.26523830618567e-05,True,0.0,True,
+gravity_bar,C3D20,support_stress,1 2 4 8,30051,2.0,exact,True,1.714096495850291e-05,True,0.0,True,
+gravity_bar,C3D20,tip_displacement,1 2 4 8,30051,3.0,exact,True,3.686757573847897e-08,True,0.0,True,
+gravity_bar,C3D20R,support_stress,2 4 8,30051,2.0,exact,True,-3.8956738541850754e-05,True,0.0,True,
+gravity_bar,C3D20R,tip_displacement,2 4 8,30051,3.0,exact,True,3.686757573847897e-08,True,0.0,True,
+gravity_bar,C3D4,support_stress,2 4 8 16,56355,1.0,0.97,True,-0.008682971746726534,True,0.0,True,
+gravity_bar,C3D4,tip_displacement,2 4 8 16,56355,2.0,1.81,True,-0.004717538145498315,True,0.0,True,
+gravity_bar,C3D10,support_stress,1 2 4 8,56355,2.0,exact,True,-9.739184635416554e-06,True,0.0,True,
+gravity_bar,C3D10,tip_displacement,1 2 4 8,56355,3.0,exact,True,3.686757573847897e-08,True,0.0,True,
+gravity_bar,C3D6,support_stress,2 4 8 16,56355,1.0,0.98,True,-0.008397401329422152,True,0.0,True,
+gravity_bar,C3D6,tip_displacement,2 4 8 16,56355,2.0,1.83,True,-0.0022582742054224215,True,0.0,True,
+gravity_bar,C3D15,support_stress,1 2 4 8,36963,2.0,exact,True,-9.739184635416554e-06,True,0.0,True,
+gravity_bar,C3D15,tip_displacement,1 2 4 8,36963,3.0,exact,True,3.686757573847897e-08,True,0.0,True,

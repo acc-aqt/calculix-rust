@@ -1,0 +1,65 @@
+*HEADING
+C3D15 single element fixture case=uni
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+5,1,0,1
+6,0,1,1
+7,0.5,0.0,0.0
+8,0.5,0.5,0.0
+9,0.0,0.5,0.0
+10,0.5,0.0,1.0
+11,0.5,0.5,1.0
+12,0.0,0.5,1.0
+13,0.0,0.0,0.5
+14,1.0,0.0,0.5
+15,0.0,1.0,0.5
+*ELEMENT,TYPE=C3D15,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+*BOUNDARY
+1,1,1
+1,2,2
+1,3,3
+2,2,2
+2,3,3
+3,1,1
+3,3,3
+4,1,1
+4,2,2
+5,2,2
+6,1,1
+7,2,2
+7,3,3
+8,3,3
+9,1,1
+9,3,3
+10,2,2
+12,1,1
+13,1,1
+13,2,2
+14,2,2
+15,1,1
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*DENSITY
+7.85E-9
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*STEP
+*STATIC
+*DLOAD
+1,P2,-100.
+1,P4,-100.
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E
+*NODE FILE
+U,RF
+** No S in the .frd: under hydrostatic stress the ERROR block is cube-root round-off noise
+** (calceigenvalues), which no two implementations reproduce. The .dat checks S.
+*EL FILE
+E
+*END STEP

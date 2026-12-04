@@ -19,7 +19,11 @@ const CUT_FRACTIONS: [f64; 5] = [0.4, 0.45, 0.5, 0.55, 0.6];
 
 /// Elimination order (`order[k]` = unknown eliminated k-th) of the symmetric pattern given
 /// by its upper triangle in compressed columns; `positions[i]` locates unknown `i`.
-pub fn nested_dissection(col_ptr: &[usize], row_idx: &[usize], positions: &[[f64; 3]]) -> Vec<usize> {
+pub fn nested_dissection(
+    col_ptr: &[usize],
+    row_idx: &[usize],
+    positions: &[[f64; 3]],
+) -> Vec<usize> {
     let supervariables = Supervariables::new(col_ptr, row_idx);
     let graph = supervariables.graph(col_ptr, row_idx);
     let super_positions: Vec<[f64; 3]> = supervariables
@@ -120,8 +124,7 @@ struct Dissection<'a> {
 
 impl Dissection<'_> {
     fn dissect(&mut self, mut vertices: Vec<usize>) {
-        let leaf = std::env::var("CCX_RS_LEAF").ok().and_then(|v| v.parse().ok()).unwrap_or(LEAF_SIZE);
-        if vertices.len() <= leaf {
+        if vertices.len() <= LEAF_SIZE {
             self.order.extend(vertices);
             return;
         }

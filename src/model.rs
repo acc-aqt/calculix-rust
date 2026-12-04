@@ -12,6 +12,8 @@ pub enum ElementType {
     C3D8R,
     C3D4,
     C3D10,
+    C3D6,
+    C3D15,
     C3D20,
     C3D20R,
 }
@@ -23,6 +25,8 @@ impl ElementType {
             "C3D8R" => Some(ElementType::C3D8R),
             "C3D4" => Some(ElementType::C3D4),
             "C3D10" => Some(ElementType::C3D10),
+            "C3D6" => Some(ElementType::C3D6),
+            "C3D15" => Some(ElementType::C3D15),
             "C3D20" => Some(ElementType::C3D20),
             "C3D20R" => Some(ElementType::C3D20R),
             _ => None,
@@ -34,6 +38,8 @@ impl ElementType {
             ElementType::C3D8 | ElementType::C3D8R => 8,
             ElementType::C3D4 => 4,
             ElementType::C3D10 => 10,
+            ElementType::C3D6 => 6,
+            ElementType::C3D15 => 15,
             ElementType::C3D20 | ElementType::C3D20R => 20,
         }
     }
@@ -43,6 +49,7 @@ impl ElementType {
         match self {
             ElementType::C3D8 | ElementType::C3D8R => 6,
             ElementType::C3D4 | ElementType::C3D10 => 4,
+            ElementType::C3D6 | ElementType::C3D15 => 5,
             ElementType::C3D20 | ElementType::C3D20R => 6,
         }
     }
@@ -91,6 +98,35 @@ pub struct Orientation {
     pub axes: [[f64; 3]; 3],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransformKind {
+    /// Local axes from the vectors a and b (e1 along a, e2 in the a-b plane).
+    Rectangular,
+    /// Axis through the points a and b; local 1 = radial, 2 = tangential, 3 = axial.
+    Cylindrical,
+}
+
+/// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output.
+#[derive(Debug, Clone)]
+pub struct Transform {
+    pub kind: TransformKind,
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+}
+
+impl Transform {
+    /// Columns are the local unit vectors e1, e2, e3 in global coordinates at `point`
+    /// (ccx transformatrix.f).
+    pub fn axes_at(&self, point: [f64; 3]) -> [[f64; 3]; 3] {
+        match self.kind {
+            TransformKind::Rectangular => {
+                crate::material::rectangular_axes(self.a, self.b).expect("validated transform")
+            }
+            TransformKind::Cylindrical => crate::material::cylindrical_axes(self.a, self.b, point),
+        }
+    }
+}
+
 /// Sets keep ccx semantics: input order, duplicates kept.
 #[derive(Debug, Default)]
 pub struct Model {
@@ -104,8 +140,12 @@ pub struct Model {
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
-    /// `*EQUATION` constraints in input order.
+    /// `*EQUATION` constraints in input order; terms on transformed nodes are already
+    /// expanded into global directions.
     pub equations: Vec<Equation>,
+    pub transforms: Vec<Transform>,
+    /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
+    pub node_transforms: HashMap<NodeId, usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -136,6 +176,22 @@ impl Model {
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {
         self.nodes.get(id).copied().flatten()
     }
+
+    /// Local axes of a node with a `*TRANSFORM` (columns e1, e2, e3 in global coordinates).
+    pub fn local_axes(&self, id: NodeId) -> Option<[[f64; 3]; 3]> {
+        let transform = &self.transforms[*self.node_transforms.get(&id)?];
+        Some(transform.axes_at(self.node(id).unwrap_or_default()))
+    }
+}
+
+/// Global components of `axes`·local (local vector given in the axes' coordinates).
+pub fn to_global(axes: &[[f64; 3]; 3], local: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| (0..3).map(|j| axes[i][j] * local[j]).sum())
+}
+
+/// Components of the global vector `global` along the columns of `axes`.
+pub fn to_local(axes: &[[f64; 3]; 3], global: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|j| (0..3).map(|i| axes[i][j] * global[i]).sum())
 }
 
 /// A displacement DOF: 1, 2 or 3 (x, y, z).
@@ -159,6 +215,8 @@ pub struct NodePrint {
     pub set: String,
     pub output: NodeOutput,
     pub totals: Totals,
+    /// `GLOBAL=YES`; otherwise transformed nodes print in their local axes.
+    pub global: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +249,10 @@ pub struct FileRequests {
     pub displacement: bool,
     /// `*NODE FILE` RF.
     pub reaction_force: bool,
+    /// `GLOBAL=NO` on the card requesting U: transformed nodes are written in local axes.
+    pub displacement_local: bool,
+    /// `GLOBAL=NO` on the card requesting RF.
+    pub reaction_force_local: bool,
     /// `*EL FILE` S; also requests the stress error estimate (ERROR block), as in ccx.
     pub stress: bool,
     /// `*EL FILE` E.

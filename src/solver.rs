@@ -2,8 +2,8 @@
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
-use faer::sparse::linalg::cholesky::{LltRef, SymmetricOrdering, factorize_symbolic_cholesky};
 use faer::perm::PermRef;
+use faer::sparse::linalg::cholesky::{LltRef, SymmetricOrdering, factorize_symbolic_cholesky};
 use faer::sparse::{SparseColMat, SymbolicSparseColMat, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Par, Side};
 
@@ -144,11 +144,8 @@ impl LinearSolver for FaerCholesky {
             return Ok(Vec::new());
         }
         let symbolic = timed(&mut times.order, || {
-            let order = ordering::nested_dissection(
-                &matrix.col_ptr,
-                &matrix.row_idx,
-                &matrix.positions,
-            );
+            let order =
+                ordering::nested_dissection(&matrix.col_ptr, &matrix.row_idx, &matrix.positions);
             let mut inverse = vec![0; n];
             for (new, &old) in order.iter().enumerate() {
                 inverse[old] = new;
@@ -157,26 +154,12 @@ impl LinearSolver for FaerCholesky {
             factorize_symbolic_cholesky(
                 SymbolicSparseColMatRef::new_checked(n, n, &matrix.col_ptr, None, &matrix.row_idx),
                 Side::Upper,
-                if std::env::var("CCX_RS_AMD").is_ok() { SymmetricOrdering::Amd } else { SymmetricOrdering::Custom(perm) },
+                SymmetricOrdering::Custom(perm),
                 Default::default(),
             )
         })
         .map_err(|e| failed(&e))?;
-        if std::env::var("CCX_RS_STATS").is_ok() {
-            if let faer::sparse::linalg::cholesky::SymbolicCholeskyRaw::Supernodal(s) = symbolic.raw() {
-                let mut flops = 0.0f64;
-                let (b, e, p) = (s.supernode_begin(), s.supernode_end(), s.col_ptr_for_row_idx());
-                for k in 0..s.n_supernodes() {
-                    let w = e[k] - b[k];
-                    let r = p[k + 1] - p[k];
-                    for c in 0..w {
-                        let h = (w - c + r) as f64;
-                        flops += h * h;
-                    }
-                }
-                eprintln!("STATS n={n} nnzA={} nnzL={} gflop={:.2} supernodes={}", matrix.row_idx.len(), symbolic.len_val(), flops / 1e9, s.n_supernodes());
-            }
-        }
+        times.factor_values += symbolic.len_val();
         let (a, scale) = timed(&mut times.assemble, || scaled_matrix(matrix))?;
         let par = self.par;
         let mut buffer = MemBuffer::try_new(StackReq::any_of(&[

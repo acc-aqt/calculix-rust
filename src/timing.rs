@@ -16,6 +16,8 @@ pub struct PhaseTimes {
     pub recovery: Duration,
     /// .dat/.frd formatting (incl. nodal extrapolation and error estimator) and file writes.
     pub write: Duration,
+    /// Stored values of the Cholesky factor(s), summed over steps: the fill.
+    pub factor_values: usize,
 }
 
 /// Runs `f` and adds its wall-clock time to `phase`.
@@ -38,7 +40,10 @@ impl PhaseTimes {
             ("write", self.write),
             ("total", total),
         ];
-        let mut text = format!(" ccx-rs timing (wall clock, s)\n   threads   {threads:>12}\n");
+        let mut text = format!(
+            " ccx-rs timing (wall clock, s)\n   threads   {threads:>12}\n   nnz_l     {:>12}\n",
+            self.factor_values
+        );
         for (name, duration) in rows {
             text += &format!("   {name:<9} {:>12.6}\n", duration.as_secs_f64());
         }

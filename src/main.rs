@@ -1,6 +1,9 @@
 //! ccx-rs: a Rust reimplementation of CalculiX (linear static, solid elements).
-//! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat` and `job.frd`.
-//! The solver uses `OMP_NUM_THREADS` threads (default: all cores), like ccx.
+//! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat` and `job.frd`;
+//! `--timing` prints wall-clock time per phase. The solver uses `OMP_NUM_THREADS` threads
+//! (default: all cores), like ccx.
+//! `ccx-rs --check -i job` only reads the deck: exit 0 iff it is within the supported
+//! feature set (nothing is solved or written).
 
 mod analysis;
 mod constraints;
@@ -49,9 +52,12 @@ fn run(args: Vec<String>) -> Result<()> {
     let solver = FaerCholesky::new(threads);
     let mut times = PhaseTimes::default();
     let job = &options.job;
-    let deck = timed(&mut times.parse, || {
-        input::read_deck(&format!("{job}.inp"))
-    })?;
+    let input_path = format!("{job}.inp");
+    let deck = timed(&mut times.parse, || input::read_deck(&input_path))?;
+    if options.check_only {
+        println!(" {input_path}: all keywords, parameters and element types are supported");
+        return Ok(());
+    }
 
     let mut dat = String::new();
     let mut frd = timed(&mut times.write, || {
@@ -93,15 +99,18 @@ fn solver_threads() -> usize {
 
 struct Options {
     job: String,
+    /// Only read the deck and report whether it is supported.
+    check_only: bool,
     /// Print wall-clock time per phase after the run.
     timing: bool,
 }
 
 impl Options {
-    /// Accepts `-i job` or `-i job.inp`, like ccx, plus an optional `--timing`.
+    /// Accepts `-i job` or `-i job.inp`, like ccx, plus optional `--check` and `--timing`.
     fn parse(args: &[String]) -> Result<Self> {
-        let usage = || Error::Io("usage: ccx-rs -i <jobname> [--timing]".into());
+        let usage = || Error::Io("usage: ccx-rs [--check] -i <jobname> [--timing]".into());
         let mut job = None;
+        let mut check_only = false;
         let mut timing = false;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -110,12 +119,14 @@ impl Options {
                     let name = args.next().ok_or_else(usage)?;
                     job = Some(name.strip_suffix(".inp").unwrap_or(name).to_string());
                 }
+                "--check" => check_only = true,
                 "--timing" => timing = true,
                 _ => return Err(usage()),
             }
         }
         Ok(Self {
             job: job.ok_or_else(usage)?,
+            check_only,
             timing,
         })
     }

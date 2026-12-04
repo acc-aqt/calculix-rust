@@ -226,3 +226,31 @@ fn missing_input_file_fails() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("nope.inp"));
 }
+
+#[test]
+fn transform_after_the_first_step_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n{STEP}*TRANSFORM,NSET=NALL\n1.,0.,0.,0.,1.,0.\n");
+    assert_fails_with(
+        &common::run_deck("trstep", &deck),
+        &["*TRANSFORM must be placed before the first *STEP"],
+    );
+}
+
+#[test]
+fn transform_on_an_undefined_node_set_is_reported() {
+    let deck = format!("{MESH}*TRANSFORM,NSET=NOPE\n1.,0.,0.,0.,1.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("trset", &deck),
+        &["node set NOPE", "line 16 of trset.inp"],
+    );
+}
+
+#[test]
+fn degenerate_transforms_are_reported() {
+    let parallel =
+        format!("{MESH}*TRANSFORM,NSET=NALL\n1.,0.,0.,2.,0.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
+    assert_fails_with(&common::run_deck("trpar", &parallel), &["not parallel"]);
+    let axis =
+        format!("{MESH}*TRANSFORM,NSET=NALL,TYPE=C\n1.,1.,0.,1.,1.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
+    assert_fails_with(&common::run_deck("traxis", &axis), &["must differ"]);
+}

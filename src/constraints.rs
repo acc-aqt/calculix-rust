@@ -2,7 +2,7 @@
 //! the free unknowns, u = T·u_free + u_p (SPCs give u_p, MPCs give rows of T). Assembly
 //! then forms TᵀKT and Tᵀ(f − K·u_p), as ccx does implicitly (mastruct.c, mafillsm.f).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
@@ -38,8 +38,10 @@ pub struct DofMap {
 
 impl DofMap {
     pub fn new(model: &Model, step: &Step) -> Result<Self> {
-        let node_count = model.nodes.len();
-        let equations = cascade(&model.equations)?;
+        reject_equation_cycles(&model.equations)?;
+        let spcs = SpcSet::new(model, step)?;
+        let node_count = model.nodes.len() + spcs.hidden_nodes;
+        let equations = cascade(&spcs.equations)?;
         let mut in_element = vec![false; node_count];
         for element in &model.elements {
             for &node in &element.nodes {
@@ -66,7 +68,7 @@ impl DofMap {
                 }
             }
         }
-        for (&(node, dof), &value) in &step.prescribed_displacements {
+        for &((node, dof), value) in &spcs.prescribed {
             kinds[node][dof - 1] = DofKind::Prescribed(value);
         }
         for (index, equation) in equations.iter().enumerate() {
@@ -166,7 +168,8 @@ impl DofMap {
             let dependent = equation.dependent();
             let lambda = forces[dependent.node][dependent.dof - 1] / dependent.coefficient;
             for term in equation.independents() {
-                if !self.in_element[term.node] {
+                // Hidden nodes of transformed SPCs (beyond `forces`) have no output.
+                if term.node < forces.len() && !self.in_element[term.node] {
                     forces[term.node][term.dof - 1] -= term.coefficient * lambda;
                 }
             }
@@ -177,8 +180,87 @@ impl DofMap {
     }
 }
 
-/// Substitutes independent terms that are dependent DOFs of other equations until none are
-/// left (ccx cascade.c), merging repeated DOFs and dropping vanishing independent terms.
+/// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
+/// u_local(i) = value becomes the equation Σ_j a(j,i)·u_j − u_i(hidden) = 0 plus the SPC
+/// u_i(hidden) = value on a hidden node (one per transformed node, ids after the model's).
+struct SpcSet {
+    prescribed: Vec<((NodeId, Dof), f64)>,
+    /// The model's equations followed by the generated ones.
+    equations: Vec<Equation>,
+    hidden_nodes: usize,
+}
+
+/// Coefficients below this are not eligible for the dependent side of a transformed SPC.
+const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
+/// Coefficients below this are dropped from a transformed SPC's equation.
+const NEGLIGIBLE_COEFFICIENT: f64 = 1e-30;
+
+impl SpcSet {
+    fn new(model: &Model, step: &Step) -> Result<Self> {
+        let mut set = SpcSet {
+            prescribed: Vec::new(),
+            equations: model.equations.clone(),
+            hidden_nodes: 0,
+        };
+        let mut dependents: HashSet<(NodeId, Dof)> = model
+            .equations
+            .iter()
+            .map(|e| (e.dependent().node, e.dependent().dof))
+            .collect();
+        let mut hidden: HashMap<NodeId, NodeId> = HashMap::new();
+        for (&(node, dof), &value) in &step.prescribed_displacements {
+            let Some(axes) = model.local_axes(node) else {
+                set.prescribed.push(((node, dof), value));
+                continue;
+            };
+            let hidden_node = *hidden.entry(node).or_insert_with(|| {
+                set.hidden_nodes += 1;
+                model.nodes.len() + set.hidden_nodes - 1
+            });
+            let column = dof - 1;
+            // Global directions by decreasing |a(j,i)|; the first free one is dependent.
+            let mut order = [0, 1, 2];
+            order.sort_by(|&p, &q| axes[q][column].abs().total_cmp(&axes[p][column].abs()));
+            let first = (0..3)
+                .find(|&k| {
+                    let direction = order[k];
+                    axes[direction][column].abs() >= SMALL_DEPENDENT_COEFFICIENT
+                        && !dependents.contains(&(node, direction + 1))
+                })
+                .ok_or_else(|| {
+                    Error::Model(format!(
+                        "the boundary condition on node {node} in local direction {dof} cannot \
+                         be applied: all global DOFs of the node are dependent DOFs of other \
+                         equations or have too small a coefficient"
+                    ))
+                })?;
+            dependents.insert((node, order[first] + 1));
+            let mut terms: Vec<EquationTerm> = (0..3)
+                .map(|k| order[(first + k) % 3])
+                .filter(|&direction| axes[direction][column].abs() >= NEGLIGIBLE_COEFFICIENT)
+                .map(|direction| EquationTerm {
+                    node,
+                    dof: direction + 1,
+                    coefficient: axes[direction][column],
+                })
+                .collect();
+            terms.push(EquationTerm {
+                node: hidden_node,
+                dof,
+                coefficient: -1.0,
+            });
+            set.equations.push(Equation { terms });
+            set.prescribed.push(((hidden_node, dof), value));
+        }
+        Ok(set)
+    }
+}
+
+/// Rewrites the equations so that no independent term is the dependent DOF of an equation
+/// (ccx cascade.c), merging repeated DOFs and dropping vanishing independent terms. This is
+/// Gauss-Jordan elimination of the dependent DOFs in input order, so equations that refer to
+/// each other's dependents (e.g. several transformed SPCs on one node) are resolved exactly.
+/// `*EQUATION` cycles are rejected beforehand by `DofMap::new` (deliberate deviation).
 pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
     let mut equations: Vec<Equation> = equations.iter().map(merged).collect();
     let dependent_of: HashMap<(NodeId, Dof), usize> = equations
@@ -186,31 +268,21 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
         .enumerate()
         .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
         .collect();
-    reject_cycles(&equations, &dependent_of)?;
     for index in 0..equations.len() {
+        // Equations before `index` are free of each other's dependents; substituting them
+        // never brings one of those dependents back.
         while let Some((position, source)) = equations[index]
             .independents()
             .iter()
             .enumerate()
-            .find_map(|(k, t)| dependent_of.get(&(t.node, t.dof)).map(|&s| (k + 1, s)))
+            .find_map(|(k, t)| match dependent_of.get(&(t.node, t.dof)) {
+                Some(&s) if s < index => Some((k + 1, s)),
+                _ => None,
+            })
         {
-            let replaced = equations[index].terms.remove(position);
-            let other = &equations[source];
-            let factor = -replaced.coefficient / other.dependent().coefficient;
-            let expansion: Vec<EquationTerm> = other
-                .independents()
-                .iter()
-                .map(|t| EquationTerm {
-                    coefficient: factor * t.coefficient,
-                    ..*t
-                })
-                .collect();
-            equations[index].terms.extend(expansion);
-            equations[index] = merged(&equations[index]);
+            equations[index] = substituted(&equations[index], position, &equations[source]);
         }
-    }
-    for equation in &equations {
-        let d = equation.dependent();
+        let d = *equations[index].dependent();
         if d.coefficient.abs() < ZERO_COEFFICIENT {
             return Err(Error::Model(format!(
                 "the coefficient of the dependent DOF (node {} in direction {}) of an equation \
@@ -218,8 +290,41 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
                 d.node, d.dof
             )));
         }
+        for earlier in 0..index {
+            if let Some(position) = equations[earlier]
+                .independents()
+                .iter()
+                .position(|t| (t.node, t.dof) == (d.node, d.dof))
+            {
+                equations[earlier] =
+                    substituted(&equations[earlier], position + 1, &equations[index]);
+            }
+        }
     }
     Ok(equations)
+}
+
+/// `equation` with its term at `position` replaced by that DOF's expression from `source`
+/// (whose dependent DOF it is).
+fn substituted(equation: &Equation, position: usize, source: &Equation) -> Equation {
+    let mut terms = equation.terms.clone();
+    let replaced = terms.remove(position);
+    let factor = -replaced.coefficient / source.dependent().coefficient;
+    terms.extend(source.independents().iter().map(|t| EquationTerm {
+        coefficient: factor * t.coefficient,
+        ..*t
+    }));
+    merged(&Equation { terms })
+}
+
+/// Rejects `*EQUATION`s whose dependent DOFs depend on themselves through other equations.
+pub fn reject_equation_cycles(equations: &[Equation]) -> Result<()> {
+    let dependent_of: HashMap<(NodeId, Dof), usize> = equations
+        .iter()
+        .enumerate()
+        .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
+        .collect();
+    reject_cycles(equations, &dependent_of)
 }
 
 /// Depth-first search over "independent term is the dependent DOF of equation j" edges.

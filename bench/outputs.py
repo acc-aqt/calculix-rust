@@ -1,0 +1,104 @@
+"""Read .dat/.frd result blocks and compare two solvers' outputs with the spec accuracy gate:
+per block, max|a-b| <= 1e-6*max|b| + 1e-12, plus structural equality (same blocks, same rows).
+.frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
+(same rule as tests/common/frd.rs)."""
+import math
+import re
+from dataclasses import dataclass, field
+
+REL, ABS = 1e-6, 1e-12
+
+
+@dataclass
+class Block:
+    title: str
+    ids: list = field(default_factory=list)
+    rows: list = field(default_factory=list)  # lists of floats
+    last_digit: list = field(default_factory=list)  # per row: one unit of the last printed digit
+
+
+def read_dat(path):
+    """Blocks in file order. Title = header line without the 'and time ...' tail."""
+    blocks = []
+    for line in open(path):
+        text = line.strip()
+        if not text or text.startswith(("S T E P", "INCREMENT")):
+            continue
+        tokens = text.split()
+        try:
+            values = [float(t) for t in tokens]
+        except ValueError:
+            blocks.append(Block(re.sub(r"\s+and time.*$", "", text)))
+            continue
+        block = blocks[-1]
+        if re.fullmatch(r"\d+", tokens[0]) and len(tokens) > 1:
+            block.ids.append(tuple(int(t) for t in tokens[:_id_columns(block.title, tokens)]))
+            values = values[len(block.ids[-1]):]
+        else:
+            block.ids.append(())
+        block.rows.append(values)
+        block.last_digit.append([0.0] * len(values))
+    return blocks
+
+
+def _id_columns(title, tokens):
+    # element blocks print "element ip value..." ; node blocks "node value..."
+    if title.startswith(("stresses", "strains")) and len(tokens) > 2 and re.fullmatch(r"\d+", tokens[1]):
+        return 2
+    return 1
+
+
+def read_frd(path):
+    blocks, block = [], None
+    step = 0
+    for line in open(path):
+        if line.startswith("    1PSTEP"):
+            step = int(line.split()[-1])
+        elif line.startswith(" -4"):
+            block = Block(f"step {step} {line.split()[1]}")
+            blocks.append(block)
+        elif line.startswith(" -1") and block is not None:
+            block.ids.append((int(line[3:13]),))
+            fields = [line[i:i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
+            block.rows.append([float(f) for f in fields])
+            block.last_digit.append([_ulp(f) for f in fields])
+        elif line.startswith(" -3"):
+            block = None
+    return blocks
+
+
+def _ulp(text):
+    mantissa, exponent = text.strip().upper().split("E")
+    decimals = len(mantissa.split(".")[1]) if "." in mantissa else 0
+    return 10.0 ** (int(exponent) - decimals)
+
+
+def compare(actual, reference):
+    """None if equal within the gate, else a message naming the first offending block."""
+    if [b.title for b in actual] != [b.title for b in reference]:
+        return f"block structure differs: {[b.title for b in actual]} vs {[b.title for b in reference]}"
+    for a, b in zip(actual, reference):
+        if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
+            return f"{a.title}: rows differ"
+        scale = max((abs(v) for row in b.rows for v in row), default=0.0)
+        tol = REL * scale + ABS
+        for ident, ra, rb, ua, ub in zip(a.ids, a.rows, b.rows, a.last_digit, b.last_digit):
+            for va, vb, da, db in zip(ra, rb, ua, ub):
+                if not math.isfinite(va) or abs(va - vb) > tol + max(da, db):
+                    return f"{a.title}: row {ident}: {va} vs {vb} (tolerance {tol:.3g})"
+    return None
+
+
+def frd_field(blocks, name, step=1):
+    """{node: row} of the result block `name` (e.g. 'STRESS') in `step`."""
+    for block in blocks:
+        if block.title == f"step {step} {name}":
+            return {i[0]: row for i, row in zip(block.ids, block.rows)}
+    raise KeyError(f"no {name} block for step {step}")
+
+
+def dat_block(blocks, prefix):
+    hits = [b for b in blocks if b.title.startswith(prefix)]
+    if len(hits) != 1:
+        raise KeyError(f"expected one .dat block starting with {prefix!r}, found {len(hits)}")
+    return hits[0]

@@ -1,193 +1,144 @@
-"""Structured meshes of a box [0,Lx]x[0,Ly]x[0,Lz] for benchmark and test decks.
+"""Structured solid meshes for every ccx-rs element type, written as CalculiX input.
 
-A box with (nx, ny, nz) cells lives on a lattice: linear kinds put one lattice step per
-cell, quadratic kinds two, so every corner and midside node has an integer lattice index
-(i, j, k). Each element kind maps one cell to its elements as lattice offsets in CalculiX
-node order; nodes are numbered 1.. over the lattice points the elements use (no orphans),
-in (k, j, i) order. Tet kinds split each cell into the 6 Kuhn tetrahedra around the cell
-diagonal, which is conforming across cells. To add a kind, add an `ElementKind`.
+`block(kind, divisions, size)` meshes the box [origin, origin + size] with nx*ny*nz cells:
+one hexahedron per cell (C3D8, C3D8R, C3D20, C3D20R), six Kuhn tetrahedra per cell (C3D4,
+C3D10) or two wedges per cell extruded along z (C3D6, C3D15). Nodes live on a doubled
+lattice (corner (i,j,k) has key (2i,2j,2k), a midside node the mean of its edge's keys), so
+neighbouring cells share nodes without a lookup. An optional `mapping(xyz) -> xyz` bends the
+block into another shape (it must preserve orientation); midside nodes are mapped too, so
+quadratic edges follow the mapped geometry.
 """
-
 import itertools
-from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-Index = tuple[int, int, int]
-Divisions = tuple[int, int, int]
+HEX_CORNERS = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+HEX20_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
+               (0, 4), (1, 5), (2, 6), (3, 7)]
+TET10_EDGES = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+WEDGE15_EDGES = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)]
 
-_HEX8 = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
-_HEX_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
-              (0, 4), (1, 5), (2, 6), (3, 7)]
-_TET_EDGES = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+# Faces in ccx numbering (S1..Sn), 0-based local nodes: corners in cyclic order, then the
+# midside nodes of edges (c1,c2), (c2,c3), ... Copied from ifaceq/ifacet/ifacew.
+HEX_FACES = [[3, 2, 1, 0, 10, 9, 8, 11], [4, 5, 6, 7, 12, 13, 14, 15], [0, 1, 5, 4, 8, 17, 12, 16],
+             [1, 2, 6, 5, 9, 18, 13, 17], [2, 3, 7, 6, 10, 19, 14, 18], [3, 0, 4, 7, 11, 16, 15, 19]]
+TET_FACES = [[0, 2, 1, 6, 5, 4], [0, 1, 3, 4, 8, 7], [1, 2, 3, 5, 9, 8], [0, 3, 2, 7, 9, 6]]
+WEDGE_FACES = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11], [0, 1, 4, 3, 6, 13, 9, 12],
+               [1, 2, 5, 4, 7, 14, 10, 13], [3, 5, 2, 0, 11, 14, 8, 12]]
 
-
-def _midpoints(corners: list[Index], edges: list[tuple[int, int]]) -> list[Index]:
-    return [tuple((p + q) // 2 for p, q in zip(corners[a], corners[b])) for a, b in edges]
-
-
-def _hex8() -> list[list[Index]]:
-    return [_HEX8]
-
-
-def _hex20() -> list[list[Index]]:
-    corners = [tuple(2 * c for c in p) for p in _HEX8]
-    return [corners + _midpoints(corners, _HEX_EDGES)]
+FAMILY = {"C3D8": "hex", "C3D8R": "hex", "C3D20": "hex", "C3D20R": "hex",
+          "C3D4": "tet", "C3D10": "tet", "C3D6": "wedge", "C3D15": "wedge"}
+QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15"}
+ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
 
 
-def _signed_volume(p: list[Index]) -> int:
+@dataclass
+class Face:
+    element: int
+    number: int  # ccx face number (S1..Sn)
+    nodes: list  # corners in cyclic order, then midsides (see HEX_FACES)
+
+
+@dataclass
+class Mesh:
+    kind: str
+    nodes: dict = field(default_factory=dict)  # id -> (x, y, z)
+    elements: list = field(default_factory=list)  # node-id lists; element id = index + 1
+
+    @property
+    def dof(self):
+        return 3 * len(self.nodes)
+
+    def nodes_where(self, predicate):
+        return [n for n, xyz in self.nodes.items() if predicate(*xyz)]
+
+    def node_at(self, point, tol=1e-9):
+        hits = [n for n, xyz in self.nodes.items()
+                if all(abs(a - b) <= tol for a, b in zip(xyz, point))]
+        if len(hits) != 1:
+            raise ValueError(f"expected one node at {point}, found {len(hits)}")
+        return hits[0]
+
+    def faces_where(self, predicate):
+        """Element faces whose nodes all satisfy predicate(x, y, z)."""
+        table = {"hex": HEX_FACES, "tet": TET_FACES, "wedge": WEDGE_FACES}[FAMILY[self.kind]]
+        quadratic = self.kind in QUADRATIC
+        faces = []
+        for e, element in enumerate(self.elements, 1):
+            for number, local in enumerate(table, 1):
+                corners = len(local) // 2
+                nodes = [element[i] for i in (local if quadratic else local[:corners])]
+                if all(predicate(*self.nodes[n]) for n in nodes):
+                    faces.append(Face(e, number, nodes))
+        return faces
+
+    def inp_lines(self, elset="EALL", nset="NALL"):
+        lines = [f"*NODE,NSET={nset}"]
+        lines += [f"{n},{x:.12g},{y:.12g},{z:.12g}" for n, (x, y, z) in sorted(self.nodes.items())]
+        lines.append(f"*ELEMENT,TYPE={self.kind},ELSET={elset}")
+        for e, nodes in enumerate(self.elements, 1):
+            fields = [e] + nodes
+            for start in range(0, len(fields), 16):
+                tail = "," if start + 16 < len(fields) else ""
+                lines.append(",".join(map(str, fields[start:start + 16])) + tail)
+        return lines
+
+
+def id_lines(ids, per_line=16):
+    ids = list(ids)
+    return [",".join(map(str, ids[s:s + per_line])) for s in range(0, len(ids), per_line)]
+
+
+def block(kind, divisions, size, origin=(0.0, 0.0, 0.0), mapping=None):
+    if kind not in FAMILY:
+        raise ValueError(f"unknown element type {kind}")
+    nx, ny, nz = divisions
+    family = FAMILY[kind]
+    quadratic = kind in QUADRATIC
+    cells = []
+    for k, j, i in itertools.product(range(nz), range(ny), range(nx)):
+        for corners, edges in CELL_SPLITS[family]:
+            keys = [(2 * (i + a), 2 * (j + b), 2 * (k + c)) for a, b, c in corners]
+            if quadratic:
+                keys += [tuple((p + q) // 2 for p, q in zip(keys[s], keys[t])) for s, t in edges]
+            cells.append(keys)
+
+    used = sorted({key for cell in cells for key in cell}, key=lambda q: (q[2], q[1], q[0]))
+    ids = {key: n for n, key in enumerate(used, 1)}
+    spacing = [s / (2 * d) for s, d in zip(size, divisions)]
+    mesh = Mesh(kind)
+    for key, n in ids.items():
+        xyz = tuple(o + q * h for o, q, h in zip(origin, key, spacing))
+        mesh.nodes[n] = tuple(mapping(xyz)) if mapping else xyz
+    mesh.elements = [[ids[key] for key in cell] for cell in cells]
+    return mesh
+
+
+def _signed_volume(p):
     a, b, c = ([p[m][d] - p[0][d] for d in range(3)] for m in (1, 2, 3))
     return (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
             + a[2] * (b[0] * c[1] - b[1] * c[0]))
 
 
-def _kuhn_tets(step: int) -> list[list[Index]]:
+def _kuhn_tets():
     tets = []
     for order in itertools.permutations(range(3)):
         at = [0, 0, 0]
         corners = [tuple(at)]
         for axis in order:
-            at[axis] += step
+            at[axis] += 1
             corners.append(tuple(at))
         if _signed_volume(corners) < 0:
             corners[1], corners[2] = corners[2], corners[1]
-        tets.append(corners)
+        tets.append((corners, TET10_EDGES))
     return tets
 
 
-def _tet4() -> list[list[Index]]:
-    return _kuhn_tets(1)
+def _wedges():
+    out = []
+    for tri in (((0, 0), (1, 0), (1, 1)), ((0, 0), (1, 1), (0, 1))):
+        corners = [(a, b, 0) for a, b in tri] + [(a, b, 1) for a, b in tri]
+        out.append((corners, WEDGE15_EDGES))
+    return out
 
 
-def _tet10() -> list[list[Index]]:
-    return [corners + _midpoints(corners, _TET_EDGES) for corners in _kuhn_tets(2)]
-
-
-def _corner_count(a: int, b: int, c: int) -> int:
-    return (a + 1) * (b + 1) * (c + 1)
-
-
-def _hex20_count(a: int, b: int, c: int) -> int:
-    edges = a * (b + 1) * (c + 1) + (a + 1) * b * (c + 1) + (a + 1) * (b + 1) * c
-    return _corner_count(a, b, c) + edges
-
-
-def _tet10_count(a: int, b: int, c: int) -> int:
-    return (2 * a + 1) * (2 * b + 1) * (2 * c + 1)
-
-
-@dataclass(frozen=True)
-class ElementKind:
-    """Lattice steps per cell, cell -> elements as lattice offsets, node count formula."""
-
-    step: int
-    cell: Callable[[], list[list[Index]]]
-    node_count: Callable[[int, int, int], int]
-
-
-KINDS = {
-    "C3D8": ElementKind(1, _hex8, _corner_count),
-    "C3D20": ElementKind(2, _hex20, _hex20_count),
-    "C3D20R": ElementKind(2, _hex20, _hex20_count),
-    "C3D4": ElementKind(1, _tet4, _corner_count),
-    "C3D10": ElementKind(2, _tet10, _tet10_count),
-}
-
-
-@dataclass(frozen=True)
-class BoxMesh:
-    kind: str
-    divisions: Divisions
-    nodes: list[tuple[float, float, float]]
-    """Coordinates of node id n at index n - 1."""
-    elements: list[tuple[int, ...]]
-    """Node ids of element id e at index e - 1, CalculiX node order."""
-    lattice: list[Index]
-    """Lattice index of node id n at index n - 1."""
-
-    def nodes_where(self, predicate: Callable[[int, int, int], bool]) -> list[int]:
-        return [n for n, index in enumerate(self.lattice, start=1) if predicate(*index)]
-
-
-def node_count(kind: str, divisions: Divisions) -> int:
-    return KINDS[kind].node_count(*divisions)
-
-
-def box_mesh(kind: str, divisions: Divisions,
-             size: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> BoxMesh:
-    element_kind = KINDS[kind]
-    step = element_kind.step
-    cell = element_kind.cell()
-    nx, ny, nz = divisions
-    cell_elements = []
-    for k, j, i in itertools.product(range(nz), range(ny), range(nx)):
-        origin = (step * i, step * j, step * k)
-        for offsets in cell:
-            cell_elements.append([(origin[0] + a, origin[1] + b, origin[2] + c)
-                                  for a, b, c in offsets])
-    used = sorted({p for element in cell_elements for p in element},
-                  key=lambda p: (p[2], p[1], p[0]))
-    ids = {p: n for n, p in enumerate(used, start=1)}
-    extent = [step * d for d in divisions]
-    nodes = [tuple(size[d] * p[d] / extent[d] for d in range(3)) for p in used]
-    elements = [tuple(ids[p] for p in element) for element in cell_elements]
-    return BoxMesh(kind, divisions, nodes, elements, used)
-
-
-def divisions_for_dofs(kind: str, target_dofs: int) -> Divisions:
-    """Cells (2m, m, m) whose 3 * node count is closest to `target_dofs`."""
-    best, m = None, 1
-    while True:
-        divisions = (2 * m, m, m)
-        dofs = 3 * node_count(kind, divisions)
-        if best is None or abs(dofs - target_dofs) < abs(best[1] - target_dofs):
-            best = (divisions, dofs)
-        if dofs > target_dofs:
-            return best[0]
-        m += 1
-
-
-def _wrap(ids: list[int], per_line: int = 16) -> list[str]:
-    return [", ".join(map(str, ids[i:i + per_line])) for i in range(0, len(ids), per_line)]
-
-
-def _element_lines(element_id: int, nodes: tuple[int, ...]) -> list[str]:
-    fields = [element_id, *nodes]
-    lines = _wrap(fields)
-    return [line + "," for line in lines[:-1]] + lines[-1:]
-
-
-def cantilever_deck(kind: str, divisions: Divisions,
-                    size: tuple[float, float, float] = (2.0, 1.0, 1.0)) -> str:
-    """Box clamped at x = 0 under its own weight, steel, U and S to the .frd and the
-    clamp reaction total to the .dat."""
-    box = box_mesh(kind, divisions, size)
-    lines = ["*HEADING", f"ccx-rs benchmark: {kind} cantilever, {divisions} cells",
-             "*NODE, NSET=NALL"]
-    lines += [f"{n}, {x:.9g}, {y:.9g}, {z:.9g}" for n, (x, y, z) in enumerate(box.nodes, 1)]
-    lines.append(f"*ELEMENT, TYPE={kind}, ELSET=EALL")
-    for e, nodes in enumerate(box.elements, start=1):
-        lines += _element_lines(e, nodes)
-    lines.append("*NSET, NSET=FIX")
-    lines += _wrap(box.nodes_where(lambda i, j, k: i == 0))
-    lines += [
-        "*MATERIAL, NAME=STEEL",
-        "*ELASTIC",
-        "210000., 0.3",
-        "*DENSITY",
-        "7.85E-3",
-        "*SOLID SECTION, ELSET=EALL, MATERIAL=STEEL",
-        "*BOUNDARY",
-        "FIX, 1, 3",
-        "*STEP",
-        "*STATIC",
-        "*DLOAD",
-        "EALL, GRAV, 9810., 0., 0., -1.",
-        "*NODE FILE",
-        "U",
-        "*EL FILE",
-        "S",
-        "*NODE PRINT, NSET=FIX, TOTALS=ONLY",
-        "RF",
-        "*END STEP",
-    ]
-    return "\n".join(lines) + "\n"
+CELL_SPLITS = {"hex": [(HEX_CORNERS, HEX20_EDGES)], "tet": _kuhn_tets(), "wedge": _wedges()}
