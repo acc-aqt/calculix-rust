@@ -291,3 +291,18 @@ fn benchmark_gravity_bar_c3d20_n1_matches_ccx() {
 fn benchmark_gravity_bar_c3d15_n1_matches_ccx() {
     common::assert_deck_matches_ccx("gravity_bar_c3d15_n1");
 }
+
+#[test]
+fn benchmark_lame_c3d20_n4_curved_mesh_with_bore_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_c3d20_n4");
+}
+
+#[test]
+fn benchmark_lame_c3d8_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_c3d8_n4");
+}
+
+#[test]
+fn benchmark_lame_c3d8_n8_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_c3d8_n8");
+}

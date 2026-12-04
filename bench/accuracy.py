@@ -57,6 +57,13 @@ EXCEPTIONS = {
     ("gravity_bar", "C3D8", "tip_displacement"):
         "pre-asymptotic at a section corner: successive rates 1.10, 1.42, 1.58 rising toward 2; "
         "error already 0.016% at n=16",
+    **{("lame", kind, "bore_radial_stress"):
+        f"linear {kind}: the radial stress at the loaded bore is a first-order nodal value of a field "
+        f"with gradient 2B/a^3 = 2.7 p per unit radius; the error halves every level (rate 1.0) to "
+        f"{finest} at n=128 (200k DOF, the finest level), 1% needs n of about {needed}. Hoop stress "
+        f"and u_r at the same nodes meet both criteria"
+       for kind, finest, needed in (("C3D8", "1.81%", 230), ("C3D8R", "1.04%", 135),
+                                    ("C3D4", "1.17%", 150), ("C3D6", "1.30%", 170))},
 }
 
 
