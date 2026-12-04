@@ -1,0 +1,299 @@
+//! Linear static step: assembly with eliminated constraints, solve, reaction forces,
+//! stress recovery.
+
+use std::collections::HashMap;
+
+use crate::constraints::{Affine, DofMap};
+use crate::elements::{self, ElementStiffness};
+use crate::error::{Error, Result};
+use crate::material::{self, ElasticityMatrix};
+use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
+use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
+use crate::timing::{PhaseTimes, timed};
+
+/// Nodal results indexed by node id (unused ids hold zeros).
+pub struct StepResult {
+    pub displacements: Vec<[f64; 3]>,
+    /// Assembled element internal forces K·u at every node (ccx `fn`), global axes.
+    pub forces: Vec<[f64; 3]>,
+    /// Per element (in `Model::elements` order), per integration point in ccx order.
+    pub integration_points: Vec<Vec<IntegrationPointResult>>,
+}
+
+/// Components xx, yy, zz, xy, xz, yz, global axes.
+#[derive(Debug, Clone, Copy)]
+pub struct IntegrationPointResult {
+    pub stress: [f64; 6],
+    /// Tensor shear components (ccx `eei`), not engineering shear.
+    pub strain: [f64; 6],
+}
+
+/// Values of `*BOUNDARY,FIXED` DOFs (ccx bounadd.f: the displacement at the end of the step
+/// before the one defining them), kept while later steps still refer to them.
+#[derive(Default)]
+pub struct FixedDisplacements {
+    finished_steps: usize,
+    previous: Vec<[f64; 3]>,
+    values: HashMap<((NodeId, Dof), usize), f64>,
+}
+
+impl FixedDisplacements {
+    /// Fills in the prescribed values of the step's FIXED DOFs.
+    pub fn apply(&mut self, step: &mut Step) {
+        let previous = &self.previous;
+        for (&key, &source) in &step.fixed_displacements {
+            debug_assert!(source <= self.finished_steps);
+            let value = *self
+                .values
+                .entry((key, source))
+                .or_insert_with(|| previous.get(key.0).map_or(0.0, |u| u[key.1 - 1]));
+            step.prescribed_displacements.insert(key, value);
+        }
+    }
+
+    pub fn finish_step(&mut self, displacements: &[[f64; 3]]) {
+        self.finished_steps += 1;
+        self.previous = displacements.to_vec();
+    }
+}
+
+pub fn solve_static_step(
+    model: &Model,
+    step: &Step,
+    solver: &dyn LinearSolver,
+    times: &mut PhaseTimes,
+) -> Result<StepResult> {
+    let (dofs, matrix, rhs) = timed(&mut times.assemble, || assemble(model, step))?;
+    let solution = solver.solve(matrix, &rhs, times).map_err(|e| match e {
+        SolverError::Singular => Error::Singular,
+        SolverError::Failed(message) => Error::SolverFailed(message),
+    })?;
+    timed(&mut times.recovery, || recover(model, &dofs, &solution))
+}
+
+/// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).
+fn assemble(model: &Model, step: &Step) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
+    let dofs = DofMap::new(model, step)?;
+    let element_unknowns: Vec<Vec<usize>> = model
+        .elements
+        .iter()
+        .map(|element| {
+            let mut unknowns: Vec<usize> = element_expansions(&dofs, element)
+                .iter()
+                .flat_map(|affine| affine.terms.iter().map(|&(eq, _)| eq))
+                .collect();
+            unknowns.sort_unstable();
+            unknowns.dedup();
+            unknowns
+        })
+        .collect();
+    let positions = dofs
+        .unknown_nodes()
+        .iter()
+        .map(|&node| model.node(node).expect("validated node"))
+        .collect();
+    let mut matrix = SymmetricMatrix::from_groups(&element_unknowns, positions);
+    let mut rhs = vec![0.0; dofs.count];
+    // Position of an unknown within the current element's unknowns.
+    let mut local = vec![0; dofs.count];
+    let mut block = Vec::new();
+    for (element, unknowns) in model.elements.iter().zip(&element_unknowns) {
+        let k = element_stiffness(model, element)?;
+        let expansions = element_expansions(&dofs, element);
+        for (p, &eq) in unknowns.iter().enumerate() {
+            local[eq] = p;
+        }
+        let m = unknowns.len();
+        block.clear();
+        block.resize(m * m, 0.0);
+        // Element contribution to TᵀKT and to −Tᵀ·K·u_p.
+        for (r, row) in expansions.iter().enumerate() {
+            for (c, col) in expansions.iter().enumerate() {
+                let k_rc = k.get(r, c);
+                for &(i, a) in &row.terms {
+                    for &(j, b) in &col.terms {
+                        block[local[i] * m + local[j]] += a * b * k_rc;
+                    }
+                    rhs[i] -= a * k_rc * col.offset;
+                }
+            }
+        }
+        matrix.add_block(unknowns, &block);
+    }
+
+    for (node, force) in external_forces(model, step)?.iter().enumerate() {
+        for (direction, &value) in force.iter().enumerate() {
+            // Loads on inactive or prescribed DOFs have no effect, as in ccx.
+            for &(eq, coefficient) in &dofs.expansion(node, direction).terms {
+                rhs[eq] += coefficient * value;
+            }
+        }
+    }
+
+    Ok((dofs, matrix, rhs))
+}
+
+/// Expansion of each element DOF (node-major) in terms of the free unknowns.
+fn element_expansions<'a>(dofs: &'a DofMap, element: &Element) -> Vec<&'a Affine> {
+    element
+        .nodes
+        .iter()
+        .flat_map(|&node| (0..3).map(move |direction| dofs.expansion(node, direction)))
+        .collect()
+}
+
+fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult> {
+    let displacements: Vec<[f64; 3]> = (0..model.nodes.len())
+        .map(|node| std::array::from_fn(|direction| dofs.displacement(node, direction, solution)))
+        .collect();
+    let mut forces = internal_forces(model, &displacements)?;
+    dofs.add_equation_reactions(&mut forces);
+    let integration_points = model
+        .elements
+        .iter()
+        .map(|element| integration_point_results(model, element, &displacements))
+        .collect::<Result<_>>()?;
+    Ok(StepResult {
+        displacements,
+        forces,
+        integration_points,
+    })
+}
+
+/// Nodal external forces (concentrated loads plus element face and body loads), by node id.
+fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
+    let mut forces = vec![[0.0; 3]; model.nodes.len()];
+    for (&(node, dof), &value) in &step.concentrated_loads {
+        // On a transformed node the load acts in local direction `dof` (ccx mafillsmforc.f).
+        match model.local_axes(node) {
+            Some(axes) => {
+                let mut local = [0.0; 3];
+                local[dof - 1] = value;
+                for (sum, f) in forces[node].iter_mut().zip(to_global(&axes, local)) {
+                    *sum += f;
+                }
+            }
+            None => forces[node][dof - 1] += value,
+        }
+    }
+    for (&(id, face), &pressure) in &step.pressures {
+        let element = &model.elements[model.element_index[&id]];
+        let f = elements::pressure_forces(
+            element.kind,
+            &element_coords(model, element),
+            face,
+            pressure,
+        );
+        scatter(&mut forces, element, &f);
+    }
+    for (&id, &acceleration) in &step.gravity {
+        let element = &model.elements[model.element_index[&id]];
+        let density = model
+            .material_of(element)
+            .density
+            .expect("validated density");
+        let f = elements::body_forces(
+            element.kind,
+            &element_coords(model, element),
+            acceleration.map(|a| density * a),
+        )
+        .map_err(|e| element_error(element, e))?;
+        scatter(&mut forces, element, &f);
+    }
+    Ok(forces)
+}
+
+fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
+    for (a, &node) in element.nodes.iter().enumerate() {
+        for direction in 0..3 {
+            forces[node][direction] += element_forces[3 * a + direction];
+        }
+    }
+}
+
+fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
+    element
+        .nodes
+        .iter()
+        .map(|&n| model.node(n).expect("validated node"))
+        .collect()
+}
+
+/// Elasticity of the element's material in global axes (rotated by its orientation, if any).
+pub fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
+    let elastic = model.material_of(element).elastic;
+    let local = material::elasticity(&elastic.expect("validated elastic"));
+    match element.orientation {
+        Some(index) => material::rotate_to_global(&local, &model.orientations[index].axes),
+        None => local,
+    }
+}
+
+fn element_error(element: &Element, message: String) -> Error {
+    Error::Model(format!("element {}: {message}", element.id))
+}
+
+/// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material, else
+/// D1111 of the elasticity `d` in global axes.
+fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> f64 {
+    match model
+        .material_of(element)
+        .elastic
+        .as_ref()
+        .expect("validated elastic")
+    {
+        Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
+        Elastic::Orthotropic(_) => d[0][0],
+    }
+}
+
+fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
+    let d = element_elasticity(model, element);
+    let coords = element_coords(model, element);
+    let hourglass = hourglass_modulus(model, element, &d);
+    elements::stiffness(element.kind, &coords, &d, hourglass).map_err(|e| element_error(element, e))
+}
+
+fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f64> {
+    element
+        .nodes
+        .iter()
+        .flat_map(|&n| displacements[n])
+        .collect()
+}
+
+/// ccx resultsmech.f/linel.f: stress = D * engineering strain; printed strain uses tensor shear.
+fn integration_point_results(
+    model: &Model,
+    element: &Element,
+    displacements: &[[f64; 3]],
+) -> Result<Vec<IntegrationPointResult>> {
+    let d = element_elasticity(model, element);
+    let u = element_displacements(element, displacements);
+    let strains = elements::strains(element.kind, &element_coords(model, element), &u)
+        .map_err(|e| element_error(element, e))?;
+    Ok(strains
+        .into_iter()
+        .map(|engineering| {
+            let stress = d.map(|row| row.iter().zip(&engineering).map(|(a, b)| a * b).sum());
+            let mut strain = engineering;
+            for shear in &mut strain[3..] {
+                *shear /= 2.0;
+            }
+            IntegrationPointResult { stress, strain }
+        })
+        .collect())
+}
+
+fn internal_forces(model: &Model, displacements: &[[f64; 3]]) -> Result<Vec<[f64; 3]>> {
+    let mut forces = vec![[0.0; 3]; displacements.len()];
+    for element in &model.elements {
+        let k = element_stiffness(model, element)?;
+        scatter(
+            &mut forces,
+            element,
+            &k.times(&element_displacements(element, displacements)),
+        );
+    }
+    Ok(forces)
+}

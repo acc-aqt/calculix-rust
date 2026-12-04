@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Analytical benchmark harness: refinement series for every element type, run through ccx-rs
+and ccx 2.24 on identical decks.
+
+Writes <out>/accuracy.csv (one row per benchmark, element, level, quantity) and
+<out>/accuracy_summary.csv (observed rate, finest error and verdicts per benchmark, element,
+quantity) and prints the summary. Exit code 1 if any criterion fails without a documented
+exception (see EXCEPTIONS).
+
+Usage (repo root, calculix-bench python, after `cargo build --release`):
+  python3 bench/accuracy.py [--benchmarks cantilever,gravity_bar] [--kinds C3D8,C3D10]
+                            [--max-level N] [--jobs N] [--out bench/results] [--work DIR]
+"""
+import argparse
+import csv
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import mesh as meshing
+import outputs
+from benchmarks import BENCHMARKS
+from ccx_binary import DEFAULT_CCX
+
+REPO = Path(__file__).resolve().parent.parent
+RATE_SLACK = 0.3
+# Expected asymptotic rate of |error| in the element size h, by element order.
+EXPECTED_RATE = {("displacement", False): 2.0, ("displacement", True): 3.0,
+                 ("stress", False): 1.0, ("stress", True): 2.0}
+# Relative errors below this are print round-off (.dat 7 digits; .frd 6 digits and ccx's
+# 4-5 digit extrapolation literals, e.g. a2 = 1.1455), so no rate is measured there.
+NOISE_FLOOR = {"displacement": 1e-6, "stress": 1e-4}
+# (benchmark, element, quantity) -> why the element cannot meet the rate or finest-mesh
+# criterion on these series. An exception waives only the rate/finest verdicts, never
+# ccx-rs vs ccx agreement; it is reported in the summary next to the measured numbers.
+_LOCKING = ("linear {0}: constant strain in the bending plane locks in bending (shear "
+            "locking); converges at the expected rate but reaches 1% only beyond n=16 "
+            "(70k DOF, the finest linear level)")
+EXCEPTIONS = {
+    ("cantilever", "C3D4", "tip_deflection"): _LOCKING.format("tetrahedra"),
+    ("cantilever", "C3D4", "root_stress"): _LOCKING.format("tetrahedra"),
+    ("cantilever", "C3D6", "tip_deflection"): _LOCKING.format("wedges"),
+    ("cantilever", "C3D6", "root_stress"): _LOCKING.format("wedges"),
+    ("cantilever", "C3D8R", "root_stress"):
+        "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+        "nodal stress at the root top fibre is the stress at (h/2, H/2-h/2): a first-order "
+        "offset of about h/H (6.6% at n=16; rate 1 as expected)",
+    ("gravity_bar", "C3D8", "support_stress"):
+        "first-order nodal stress on the supported face, error 0.169/n exactly halving: 1.06% "
+        "at n=16, below 1% from n=17",
+    ("gravity_bar", "C3D8", "tip_displacement"):
+        "pre-asymptotic at a section corner: successive rates 1.10, 1.42, 1.58 rising toward 2; "
+        "error already 0.016% at n=16",
+    **{("lame", kind, "bore_radial_stress"):
+        f"linear {kind}: the radial stress at the loaded bore is a first-order nodal value of a field "
+        f"with gradient 2B/a^3 = 2.7 p per unit radius; the error halves every level (rate 1.0) to "
+        f"{finest} at n=128 (200k DOF, the finest level), 1% needs n of about {needed}. Hoop stress "
+        f"and u_r at the same nodes meet both criteria"
+       for kind, finest, needed in (("C3D8", "1.81%", 230), ("C3D8R", "1.04%", 135),
+                                    ("C3D4", "1.17%", 150), ("C3D6", "1.30%", 170))},
+    ("nafems_le10", "C3D4", "syy_at_D"):
+        "linear tetrahedra in plate bending (constant strain through each element, shear "
+        "locking): error +48.7, +23.3, +7.9, +2.3% at n=2..16 with the rate rising to 1.8; "
+        "under 2% needs n=32 (~620k DOF), beyond the finest linear level (82k DOF)",
+}
+
+
+def run_solver(exe, case, workdir):
+    workdir.mkdir(parents=True, exist_ok=True)
+    (workdir / "job.inp").write_text(case.deck)
+    env = dict(os.environ, OMP_NUM_THREADS="1")
+    result = subprocess.run([str(exe), "-i", "job"], cwd=workdir, env=env, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"{exe} failed on {case.name}:\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
+    return outputs.read_dat(workdir / "job.dat"), outputs.read_frd(workdir / "job.frd")
+
+
+def evaluate(benchmark, case, ccx_rs, ccx, work):
+    dat_rs, frd_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
+    dat_cx, frd_cx = run_solver(ccx, case, work / case.name / "ccx")
+    mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx)
+    ratio = max(outputs.gate_ratio(dat_rs, dat_cx), outputs.gate_ratio(frd_rs, frd_cx))
+    shutil.rmtree(work / case.name)
+    values_rs = benchmark.extract(case, dat_rs, frd_rs)
+    values_cx = benchmark.extract(case, dat_cx, frd_cx)
+    rows = []
+    for quantity, exact in benchmark.exact().items():
+        rs, cx = values_rs[quantity], values_cx[quantity]
+        rows.append({"benchmark": benchmark.name, "element": case.kind, "level": case.level,
+                     "h": case.h, "dof": case.dof, "quantity": quantity, "exact": exact,
+                     "ccx_rs": rs, "ccx": cx, "error_ccx_rs": (rs - exact) / abs(exact),
+                     "error_ccx": (cx - exact) / abs(exact), "outputs_agree": mismatch is None,
+                     "gate_ratio": f"{ratio:.3g}", "mismatch": mismatch or ""})
+    return rows
+
+
+def observed_rate(series, floor):
+    """Rate from the two finest levels whose |error| is above the noise floor; None if fewer
+    than two are (the element reproduces the solution to print precision)."""
+    usable = [(r["h"], abs(r["error_ccx_rs"])) for r in series if abs(r["error_ccx_rs"]) > floor]
+    if len(usable) < 2:
+        return None
+    (h1, e1), (h2, e2) = usable[-2], usable[-1]
+    return math.log(e1 / e2) / math.log(h1 / h2)
+
+
+def summarize(rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["benchmark"], row["element"], row["quantity"]), []).append(row)
+    summary = []
+    for (bench, kind, quantity), series in groups.items():
+        series.sort(key=lambda r: r["level"])
+        benchmark = BENCHMARKS[bench]
+        family = benchmark.quantities[quantity]
+        expected = EXPECTED_RATE[(family, kind in meshing.QUADRATIC)] if benchmark.rate_criterion else None
+        rate = observed_rate(series, NOISE_FLOOR[family])
+        finest = series[-1]["error_ccx_rs"]
+        accurate = abs(finest) <= benchmark.finest_limit
+        exception = EXCEPTIONS.get((bench, kind, quantity), "")
+        summary.append({
+            "benchmark": bench, "element": kind, "quantity": quantity,
+            "levels": " ".join(str(r["level"]) for r in series), "finest_dof": series[-1]["dof"],
+            "expected_rate": "" if expected is None else expected,
+            "observed_rate": "exact" if rate is None else f"{rate:.2f}",
+            "rate_ok": rate is None or expected is None or rate >= expected - RATE_SLACK,
+            "finest_error": finest, "finest_limit": benchmark.finest_limit, "finest_ok": accurate,
+            "max_ccx_rs_vs_ccx_error_diff": max(abs(r["error_ccx_rs"] - r["error_ccx"]) for r in series),
+            "max_gate_ratio": max(float(r["gate_ratio"]) for r in series),
+            "outputs_agree": all(r["outputs_agree"] for r in series),
+            "exception": exception})
+    return summary
+
+
+def write_csv(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--benchmarks", default=",".join(BENCHMARKS))
+    parser.add_argument("--kinds", default=",".join(meshing.ELEMENT_TYPES))
+    parser.add_argument("--max-level", type=int, default=None, help="skip finer levels (quick runs)")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count())
+    parser.add_argument("--ccx", default=os.environ.get("CCX", str(DEFAULT_CCX)))
+    parser.add_argument("--ccx-rs", default=str(REPO / "target/release/ccx-rs"))
+    parser.add_argument("--out", default=str(REPO / "bench/results"))
+    parser.add_argument("--work", default=None, help="scratch directory (default: a temp dir)")
+    args = parser.parse_args()
+
+    tasks = []
+    for name in args.benchmarks.split(","):
+        benchmark = BENCHMARKS[name]
+        for kind in args.kinds.split(","):
+            for level in benchmark.levels(kind):
+                if args.max_level is None or level <= args.max_level:
+                    tasks.append((benchmark, kind, level))
+    work = Path(args.work or tempfile.mkdtemp(prefix="ccx-accuracy-"))
+
+    def job(task):
+        benchmark, kind, level = task
+        rows = evaluate(benchmark, benchmark.case(kind, level), args.ccx_rs, args.ccx, work)
+        print(f"  {benchmark.name} {kind} n={level}: " + ", ".join(
+            f"{r['quantity']} {r['error_ccx_rs']:+.3e}" for r in rows), flush=True)
+        return rows
+
+    # Largest first so the long runs do not end up last.
+    tasks.sort(key=lambda t: -t[2] * (8 if t[1] in meshing.QUADRATIC else 1))
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        rows = [row for rows in pool.map(job, tasks) for row in rows]
+    rows.sort(key=lambda r: (r["benchmark"], meshing.ELEMENT_TYPES.index(r["element"]), r["quantity"], r["level"]))
+    summary = summarize(rows)
+    out = Path(args.out)
+    write_csv(out / "accuracy.csv", rows)
+    write_csv(out / "accuracy_summary.csv", summary)
+
+    failed = False
+    print(f"\n{'benchmark':12} {'element':7} {'quantity':17} {'rate':>6} {'exp':>4} {'finest err':>11}  agree  verdict")
+    for s in summary:
+        criteria = s["rate_ok"] and s["finest_ok"]
+        ok = s["outputs_agree"] and (criteria or bool(s["exception"]))
+        failed |= not ok
+        verdict = "ok" if criteria and s["outputs_agree"] else "waived" if ok else "FAIL"
+        print(f"{s['benchmark']:12} {s['element']:7} {s['quantity']:17} {s['observed_rate']:>6} "
+              f"{s['expected_rate']!s:>4} {s['finest_error']:+11.3e}  {str(s['outputs_agree']):5}  {verdict}")
+    print(f"\nwrote {out / 'accuracy.csv'} and {out / 'accuracy_summary.csv'}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

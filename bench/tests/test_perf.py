@@ -1,0 +1,65 @@
+"""Performance harness end to end (bench/perf.py): needs ccx 2.24, hyperfine and
+`cargo build --release`; skipped otherwise."""
+
+import csv
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import perf
+
+BENCH = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.skipif(
+    not (perf.DEFAULT_CCX.exists() and shutil.which("hyperfine") and perf.CCX_RS.exists()),
+    reason="needs ccx 2.24, hyperfine and target/release/ccx-rs",
+)
+
+
+def run_perf(tmp_path, *extra):
+    out = tmp_path / "perf.csv"
+    subprocess.run(
+        [sys.executable, str(BENCH / "perf.py"), "--sizes", "1000", "--kinds", "C3D10",
+         "--threads", "1,2", "--runs", "2", "--no-real", "--work", str(tmp_path / "work"),
+         "--out", str(out), *extra],
+        check=False, capture_output=True, text=True,
+    )
+    with open(out) as f:
+        return list(csv.DictReader(f))
+
+
+def test_one_command_writes_a_verified_timed_row_per_solver_and_thread_count(tmp_path):
+    rows = run_perf(tmp_path)
+    assert {(r["solver"], r["threads"]) for r in rows} == {
+        ("ccx", "1"), ("ccx", "2"), ("ccx-rs", "1"), ("ccx-rs", "2")}
+    for row in rows:
+        assert row["case"] == "C3D10_1k"
+        assert row["verified"] == "yes", row
+        assert int(row["equations"]) > 0
+        times = [float(t) for t in row["times_s"].split(";")]
+        assert len(times) == 2
+        assert min(times) <= float(row["median_s"]) <= max(times)
+        assert float(row["peak_rss_mb"]) > 0
+    for row in rows:
+        phases = [row[p] for p in perf.PHASES]
+        if row["solver"] == "ccx-rs":
+            assert all(float(p) >= 0 for p in phases)
+        else:
+            assert all(p == "" for p in phases)
+
+
+def test_a_solver_that_disagrees_with_the_reference_is_not_timed(tmp_path):
+    # A ccx stand-in that runs ccx and then corrupts every displacement it wrote.
+    fake = tmp_path / "bad_ccx"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'"{perf.DEFAULT_CCX}" "$@" || exit 1\n'
+        "sed -i '' -E 's/^( -1 {9}[0-9])( |-)[0-9]/\\1\\29/' job.frd\n"
+    )
+    fake.chmod(0o755)
+    rows = run_perf(tmp_path, "--ccx", str(fake), "--reference", str(perf.DEFAULT_CCX))
+    ccx_rows = [r for r in rows if r["solver"] == "ccx"]
+    assert ccx_rows and all(r["verified"] != "yes" and r["times_s"] == "" for r in ccx_rows)
+    assert all(r["verified"] == "yes" for r in rows if r["solver"] == "ccx-rs")

@@ -1,0 +1,13 @@
+[package]
+name = "ccx-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Rust reimplementation of the CalculiX finite element solver"
+license = "GPL-2.0-or-later"
+
+[dependencies]
+faer = "0.24.4"
+rayon = "1.12.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

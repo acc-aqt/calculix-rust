@@ -1,0 +1,288 @@
+//! Error behaviour: bad or unsupported input must fail loudly with a non-zero exit.
+
+mod common;
+
+const MESH: &str = "\
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+";
+
+fn assert_fails_with(run: &common::JobRun, needles: &[&str]) {
+    assert!(
+        !run.succeeded(),
+        "expected failure, stdout:\n{}",
+        run.stdout
+    );
+    for needle in needles {
+        assert!(
+            run.stderr.contains(needle),
+            "stderr lacks {needle:?}:\n{}",
+            run.stderr
+        );
+    }
+}
+
+#[test]
+fn missing_boundary_conditions_report_a_singular_system() {
+    let deck =
+        format!("{MESH}*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n");
+    assert_fails_with(&common::run_deck("free", &deck), &["singular"]);
+}
+
+#[test]
+fn partially_supported_model_reports_a_singular_system() {
+    // Only z is held on the bottom face: x/y translation and z-rotation stay free.
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,3\n2,3\n3,3\n4,3\n*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("partial", &deck), &["singular"]);
+}
+
+#[test]
+fn unsupported_keyword_names_keyword_and_line() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*FOOBAR,X=1\n1.,2.\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("unknown", &deck), &["*FOOBAR", "line 18"]);
+}
+
+#[test]
+fn unsupported_element_type_names_type_and_line() {
+    let deck = MESH.replace("TYPE=C3D8,", "TYPE=S4,");
+    assert_fails_with(&common::run_deck("elem", &deck), &["S4", "line 10"]);
+}
+
+const FIXED_BOTTOM: &str = "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";
+
+#[test]
+fn undefined_amplitude_is_an_input_error() {
+    let deck =
+        format!("{MESH}{FIXED_BOTTOM}*STEP\n*STATIC\n*CLOAD,AMPLITUDE=NOPE\n7,3,1.\n*END STEP\n");
+    assert_fails_with(&common::run_deck("noamp", &deck), &["NOPE", "line 23"]);
+}
+
+#[test]
+fn repeated_load_with_another_amplitude_in_one_step_is_an_input_error() {
+    let deck = format!(
+        "{MESH}*AMPLITUDE,NAME=A\n0.,0.,1.,1.\n{FIXED_BOTTOM}*STEP\n*STATIC\n\
+         *CLOAD,AMPLITUDE=A\n7,3,1.\n*CLOAD\n7,3,1.\n*END STEP\n"
+    );
+    assert_fails_with(
+        &common::run_deck("twoamp", &deck),
+        &["amplitude", "line 27"],
+    );
+}
+
+const STEP: &str = "*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n";
+
+#[test]
+fn equation_referencing_a_missing_node_names_node_and_line() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,99,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqnode", &deck),
+        &["node 99", "line 20 of eqnode.inp"],
+    );
+}
+
+#[test]
+fn equation_with_too_few_terms_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n3\n7,3,1.,6,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqshort", &deck),
+        &["incomplete", "line 19 of eqshort.inp"],
+    );
+}
+
+#[test]
+fn dependent_dof_used_by_two_equations_is_reported() {
+    let deck =
+        format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n2\n7,3,1.,8,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqtwice", &deck),
+        &[
+            "node 7 in direction 3",
+            "two different equations",
+            "line 21 of eqtwice.inp",
+        ],
+    );
+}
+
+#[test]
+fn boundary_condition_on_a_dependent_dof_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n7,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqspc", &deck),
+        &["node 7 in direction 3", "boundary condition"],
+    );
+}
+
+#[test]
+fn degenerate_cyclic_equations_are_reported() {
+    let deck =
+        format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n2\n6,3,1.,7,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqcycle", &deck),
+        &["coefficient of the dependent DOF", "node 6"],
+    );
+}
+
+#[test]
+fn zero_coefficient_on_the_dependent_dof_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,0.,6,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqzero", &deck),
+        &["coefficient of the dependent DOF", "node 7"],
+    );
+}
+
+#[test]
+fn equation_inside_a_step_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n*STEP\n*STATIC\n*EQUATION\n2\n7,3,1.,6,3,-1.\n*END STEP\n"
+    );
+    assert_fails_with(
+        &common::run_deck("eqstep", &deck),
+        &["before the first *STEP", "line 20 of eqstep.inp"],
+    );
+}
+
+#[test]
+fn unsupported_el_print_output_names_label_and_line() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,PEEQ\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("peeq", &deck), &["PEEQ", "line 24"]);
+}
+
+#[test]
+fn unsupported_el_file_output_names_label_and_line() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL FILE\nS,ENER\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("ener", &deck), &["ENER", "line 24"]);
+}
+
+#[test]
+fn node_file_restricted_to_a_node_set_is_not_supported_yet() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*NODE FILE,NSET=NALL\nU\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("nset", &deck), &["NSET", "line 23"]);
+}
+
+#[test]
+fn el_print_of_undefined_element_set_fails() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=NOPE\nS\n*END STEP\n"
+    );
+    assert_fails_with(&common::run_deck("noset", &deck), &["NOPE", "line 23"]);
+}
+
+#[test]
+fn solid_section_with_undefined_orientation_fails() {
+    let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=OR9")
+        + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(&common::run_deck("noori", &deck), &["OR9", "line 15"]);
+}
+
+#[test]
+fn cylindrical_orientation_is_rejected_as_unsupported() {
+    let deck =
+        format!("{MESH}*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("cyl", &deck), &["SYSTEM=C", "line 16"]);
+}
+
+#[test]
+fn anisotropic_elastic_is_rejected_as_unsupported() {
+    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=ANISO\n") + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(
+        &common::run_deck("aniso", &deck),
+        &["TYPE=ANISO", "line 13"],
+    );
+}
+
+#[test]
+fn parallel_orientation_points_fail() {
+    let deck = format!("{MESH}*ORIENTATION,NAME=BAD\n1,0,0,2,0,0\n*STEP\n*STATIC\n*END STEP\n");
+    assert_fails_with(&common::run_deck("par", &deck), &["parallel", "line 17"]);
+}
+
+#[test]
+fn bad_command_line_prints_the_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [&[][..], &["-i"][..], &["-i", "job", "--verbose"][..]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(201), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "usage: ccx-rs [--check] -i <jobname> [--timing]\n",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn missing_input_file_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
+        .args(["-i", "nope"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("nope.inp"));
+}
+
+#[test]
+fn fixed_on_cload_and_dload_is_an_unsupported_parameter() {
+    for (keyword, line) in [("*CLOAD,FIXED", "7,3,1."), ("*DLOAD,FIXED", "1,P2,1.")] {
+        let deck = format!("{MESH}{FIXED_BOTTOM}*STEP\n*STATIC\n{keyword}\n{line}\n*END STEP\n");
+        assert_fails_with(
+            &common::run_deck("fixedload", &deck),
+            &["unsupported parameter FIXED on", "line 23"],
+        );
+    }
+}
+
+#[test]
+fn transform_after_the_first_step_is_reported() {
+    let deck = format!("{MESH}*BOUNDARY\n1,1,3\n{STEP}*TRANSFORM,NSET=NALL\n1.,0.,0.,0.,1.,0.\n");
+    assert_fails_with(
+        &common::run_deck("trstep", &deck),
+        &["*TRANSFORM must be placed before the first *STEP"],
+    );
+}
+
+#[test]
+fn transform_on_an_undefined_node_set_is_reported() {
+    let deck = format!("{MESH}*TRANSFORM,NSET=NOPE\n1.,0.,0.,0.,1.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("trset", &deck),
+        &["node set NOPE", "line 16 of trset.inp"],
+    );
+}
+
+#[test]
+fn degenerate_transforms_are_reported() {
+    let parallel =
+        format!("{MESH}*TRANSFORM,NSET=NALL\n1.,0.,0.,2.,0.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
+    assert_fails_with(&common::run_deck("trpar", &parallel), &["not parallel"]);
+    let axis =
+        format!("{MESH}*TRANSFORM,NSET=NALL,TYPE=C\n1.,1.,0.,1.,1.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
+    assert_fails_with(&common::run_deck("traxis", &axis), &["must differ"]);
+}

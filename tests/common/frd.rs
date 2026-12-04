@@ -1,0 +1,323 @@
+//! Strict reader for ASCII ccx `.frd` files and the spec's accuracy gate.
+//!
+//! Every line that is not a numeric data row is kept verbatim, so `compare` checks the
+//! record layout byte for byte (except run-dependent `1U` values such as DATE and TIME).
+//! Numeric rows are parsed by fixed columns (`%3s%10d` + `%12.5E` fields).
+
+use super::gate_tolerance;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrdFile {
+    /// `1C` and `1U` lines.
+    pub header: Vec<String>,
+    /// The `2C` line.
+    pub node_header: String,
+    pub nodes: Vec<FrdRow>,
+    /// The `3C` line and its `-1`/`-2` element records, verbatim.
+    pub elements: Vec<String>,
+    pub results: Vec<FrdResult>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrdRow {
+    pub node: usize,
+    pub values: Vec<f64>,
+}
+
+/// One result block: `1PSTEP`, `100CL`, `-4`, `-5` lines and the nodal rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrdResult {
+    pub step_line: String,
+    pub cl_line: String,
+    /// The `-4` line and the `-5` component lines, verbatim.
+    pub definition: Vec<String>,
+    pub rows: Vec<FrdRow>,
+}
+
+impl FrdResult {
+    /// Field name from the `-4` line, e.g. `DISP`, `STRESS`, `ERROR`.
+    pub fn name(&self) -> &str {
+        self.definition[0][5..13].trim()
+    }
+
+    /// Step number from the `1PSTEP` line.
+    pub fn step(&self) -> usize {
+        self.step_line[48..60].trim().parse().expect("step number")
+    }
+}
+
+impl FrdFile {
+    /// The block `name` of step `step` (1-based).
+    pub fn result(&self, step: usize, name: &str) -> &FrdResult {
+        self.results
+            .iter()
+            .find(|r| r.step() == step && r.name() == name)
+            .unwrap_or_else(|| panic!("no {name} block for step {step}"))
+    }
+
+    pub fn result_names(&self) -> Vec<(usize, String)> {
+        self.results
+            .iter()
+            .map(|r| (r.step(), r.name().to_string()))
+            .collect()
+    }
+}
+
+const VALUE_WIDTH: usize = 12;
+
+pub fn parse(text: &str) -> Result<FrdFile, String> {
+    let lines: Vec<&str> = text
+        .strip_suffix('\n')
+        .ok_or("file must end with a newline")?
+        .split('\n')
+        .collect();
+    let mut cursor = Cursor { lines, at: 0 };
+
+    let mut header = vec![cursor.expect(|l| l == "    1C", "1C line")?.to_string()];
+    while cursor.peek().is_some_and(|l| l.starts_with("    1U")) {
+        header.push(cursor.next()?.to_string());
+    }
+
+    let node_header = cursor
+        .expect(|l| l.starts_with("    2C"), "2C node block")?
+        .to_string();
+    let nodes = cursor.rows()?;
+    cursor.expect(|l| l == " -3", "-3 after nodes")?;
+
+    let mut elements = vec![
+        cursor
+            .expect(|l| l.starts_with("    3C"), "3C element block")?
+            .to_string(),
+    ];
+    while cursor
+        .peek()
+        .is_some_and(|l| l.starts_with(" -1") || l.starts_with(" -2"))
+    {
+        elements.push(cursor.next()?.to_string());
+    }
+    cursor.expect(|l| l == " -3", "-3 after elements")?;
+
+    let mut results = Vec::new();
+    while cursor.peek().is_some_and(|l| l.starts_with("    1PSTEP")) {
+        let step_line = cursor.next()?.to_string();
+        let cl_line = cursor
+            .expect(|l| l.starts_with("  100CL"), "100CL line")?
+            .to_string();
+        let mut definition = vec![
+            cursor
+                .expect(|l| l.starts_with(" -4  "), "-4 line")?
+                .to_string(),
+        ];
+        while cursor.peek().is_some_and(|l| l.starts_with(" -5  ")) {
+            definition.push(cursor.next()?.to_string());
+        }
+        let rows = cursor.rows()?;
+        cursor.expect(|l| l == " -3", "-3 after result rows")?;
+        results.push(FrdResult {
+            step_line,
+            cl_line,
+            definition,
+            rows,
+        });
+    }
+    cursor.expect(|l| l == " 9999", "9999 end marker")?;
+    if let Some(extra) = cursor.peek() {
+        return Err(format!(
+            "line {}: text after 9999: {extra:?}",
+            cursor.at + 1
+        ));
+    }
+    Ok(FrdFile {
+        header,
+        node_header,
+        nodes,
+        elements,
+        results,
+    })
+}
+
+struct Cursor<'a> {
+    lines: Vec<&'a str>,
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn peek(&self) -> Option<&'a str> {
+        self.lines.get(self.at).copied()
+    }
+
+    fn next(&mut self) -> Result<&'a str, String> {
+        let line = self.peek().ok_or("unexpected end of file")?;
+        self.at += 1;
+        Ok(line)
+    }
+
+    fn expect(&mut self, ok: impl Fn(&str) -> bool, what: &str) -> Result<&'a str, String> {
+        let line_number = self.at + 1;
+        let line = self.next()?;
+        if ok(line) {
+            Ok(line)
+        } else {
+            Err(format!("line {line_number}: expected {what}, got {line:?}"))
+        }
+    }
+
+    fn rows(&mut self) -> Result<Vec<FrdRow>, String> {
+        let mut rows = Vec::new();
+        while self.peek().is_some_and(|l| l.starts_with(" -1")) {
+            let line_number = self.at + 1;
+            let line = self.next()?;
+            rows.push(parse_row(line).map_err(|e| format!("line {line_number}: {e}"))?);
+        }
+        Ok(rows)
+    }
+}
+
+fn parse_row(line: &str) -> Result<FrdRow, String> {
+    let id_text = line.get(3..13).ok_or("row shorter than %3s%10d")?;
+    let node: usize = id_text
+        .trim()
+        .parse()
+        .map_err(|_| format!("bad node id in {line:?}"))?;
+    if format!("{node:>10}") != id_text {
+        return Err(format!("node id not %10d: {line:?}"));
+    }
+    let rest = &line[13..];
+    if rest.is_empty() || !rest.len().is_multiple_of(VALUE_WIDTH) {
+        return Err(format!("values are not %12.5E columns: {line:?}"));
+    }
+    let values = (0..rest.len() / VALUE_WIDTH)
+        .map(|k| {
+            let token = &rest[k * VALUE_WIDTH..(k + 1) * VALUE_WIDTH];
+            if !is_e12_5(token) {
+                return Err(format!("{token:?} is not %12.5E in {line:?}"));
+            }
+            token
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("bad number {token:?}"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(FrdRow { node, values })
+}
+
+/// C `%12.5E`: ` 1.23457E-04` or `-1.23457E+04`.
+fn is_e12_5(token: &str) -> bool {
+    let b = token.as_bytes();
+    b.len() == 12
+        && (b[0] == b' ' || b[0] == b'-')
+        && b[1].is_ascii_digit()
+        && b[2] == b'.'
+        && b[3..8].iter().all(u8::is_ascii_digit)
+        && b[8] == b'E'
+        && (b[9] == b'+' || b[9] == b'-')
+        && b[10..12].iter().all(u8::is_ascii_digit)
+}
+
+/// `1U` keys whose values change from run to run or name the program build.
+const VOLATILE_USER_KEYS: [&str; 4] = ["DATE", "TIME", "VERSION", "COMPILETIME"];
+
+/// Structural equality of every non-numeric line (byte for byte, except volatile `1U`
+/// values), same node ids per row, and the spec's accuracy gate per result block
+/// (field, step): `max|a-b| <= 1e-6 max|b| + 1e-12`.
+///
+/// `.frd` values are single precision printed with 6 significant digits, so a
+/// difference of one unit in the last printed digit is round-off of the printing, not
+/// of the result; it is allowed on top of the gate.
+pub fn compare(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
+    let user_keys = |f: &FrdFile| -> Vec<String> {
+        f.header
+            .iter()
+            .map(|l| {
+                let key = l.get(6..).unwrap_or("").split(' ').next().unwrap_or("");
+                if VOLATILE_USER_KEYS.contains(&key) {
+                    key.to_string()
+                } else {
+                    l.clone()
+                }
+            })
+            .collect()
+    };
+    if user_keys(actual) != user_keys(reference) {
+        return Err(format!(
+            "header lines differ:\n{:#?}\n reference\n{:#?}",
+            actual.header, reference.header
+        ));
+    }
+    if actual.node_header != reference.node_header {
+        return Err(format!(
+            "node block header {:?} vs reference {:?}",
+            actual.node_header, reference.node_header
+        ));
+    }
+    compare_rows(&actual.nodes, &reference.nodes).map_err(|e| format!("node block: {e}"))?;
+    if actual.elements != reference.elements {
+        return Err(format!(
+            "element block differs:\n{}\n reference\n{}",
+            actual.elements.join("\n"),
+            reference.elements.join("\n")
+        ));
+    }
+    if actual.result_names() != reference.result_names() {
+        return Err(format!(
+            "result blocks {:?}\n reference {:?}",
+            actual.result_names(),
+            reference.result_names()
+        ));
+    }
+    for (a, b) in actual.results.iter().zip(&reference.results) {
+        let context = format!("step {} {} block", b.step(), b.name());
+        for (la, lb) in [(&a.step_line, &b.step_line), (&a.cl_line, &b.cl_line)] {
+            if la != lb {
+                return Err(format!("{context}: {la:?} vs reference {lb:?}"));
+            }
+        }
+        if a.definition != b.definition {
+            return Err(format!(
+                "{context}: definition {:?} vs reference {:?}",
+                a.definition, b.definition
+            ));
+        }
+        compare_rows(&a.rows, &b.rows).map_err(|e| format!("{context}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn compare_rows(actual: &[FrdRow], reference: &[FrdRow]) -> Result<(), String> {
+    let ids = |rows: &[FrdRow]| -> Vec<(usize, usize)> {
+        rows.iter().map(|r| (r.node, r.values.len())).collect()
+    };
+    if ids(actual) != ids(reference) {
+        return Err(format!(
+            "rows (node, value count) {:?}\n reference {:?}",
+            ids(actual),
+            ids(reference)
+        ));
+    }
+    let max_ref = reference
+        .iter()
+        .flat_map(|r| &r.values)
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    let tolerance = gate_tolerance(max_ref);
+    for (ra, rb) in actual.iter().zip(reference) {
+        for (va, vb) in ra.values.iter().zip(&rb.values) {
+            let excess = (va - vb).abs() - last_digit_unit(*va).max(last_digit_unit(*vb));
+            if excess > tolerance {
+                return Err(format!(
+                    "node {}: {va:e} vs reference {vb:e} exceeds {tolerance:e} \
+                     (+ one printed digit)",
+                    rb.node
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Value of one unit in the last digit of `%12.5E` for `value`.
+fn last_digit_unit(value: f64) -> f64 {
+    if value == 0.0 {
+        return 0.0;
+    }
+    10f64.powi(value.abs().log10().floor() as i32 - 5)
+}

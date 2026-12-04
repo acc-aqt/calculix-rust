@@ -1,0 +1,434 @@
+"""Analytical benchmarks: each turns (element type, refinement level) into a deck and reads the
+compared quantities back from the solver output.
+
+A benchmark only provides geometry/loads (`deck`), the extracted quantities (`extract`) and
+their exact values (`exact`); refinement, running both solvers, error/rate evaluation and CSV
+output live in accuracy.py. To add one (#17 Lamé, #18 NAFEMS): subclass `Benchmark`, set
+`name`, `quantities` (name -> 'displacement' | 'stress', which selects the expected rate) and
+register it in `BENCHMARKS`.
+
+Both benchmarks here prescribe the exact elasticity solution on the supported face instead of
+clamping it, so the FE problem converges to the closed-form solution itself and the error has
+no boundary-layer component that the formula does not describe.
+"""
+import math
+from dataclasses import dataclass
+
+import mesh as meshing
+import outputs
+from loads import traction_forces
+
+LINEAR_LEVELS = [2, 4, 8, 16]
+QUADRATIC_LEVELS = [1, 2, 4, 8]
+# One C3D20R through the thickness has a zero-energy (hourglass) mode under 2x2x2 integration.
+C3D20R_LEVELS = [2, 4, 8]
+
+
+@dataclass
+class Case:
+    benchmark: str
+    kind: str
+    level: int
+    h: float  # characteristic element size
+    dof: int
+    deck: str
+    probes: dict  # what extract() needs (node ids)
+
+    @property
+    def name(self):
+        return f"{self.benchmark}_{self.kind.lower()}_n{self.level}"
+
+
+class Benchmark:
+    name = ""
+    quantities = {}
+    finest_limit = 0.01  # max |relative error| on the finest mesh
+    rate_criterion = True  # accuracy.py requires the expected asymptotic rate
+
+    def levels(self, kind):
+        if kind == "C3D20R":
+            return C3D20R_LEVELS
+        return QUADRATIC_LEVELS if kind in meshing.QUADRATIC else LINEAR_LEVELS
+
+    def case(self, kind, level):
+        raise NotImplementedError
+
+    def extract(self, case, dat, frd):
+        raise NotImplementedError
+
+    def exact(self):
+        raise NotImplementedError
+
+
+def _material(E, nu, density=None):
+    lines = ["*MATERIAL,NAME=MAT", "*ELASTIC", f"{E:.12g},{nu:.12g}"]
+    if density is not None:
+        lines += ["*DENSITY", f"{density:.12g}"]
+    return lines + ["*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"]
+
+
+def _nset(name, ids):
+    return [f"*NSET,NSET={name}"] + meshing.id_lines(sorted(ids))
+
+
+def _close(a, b):
+    return abs(a - b) < 1e-9
+
+
+class Cantilever(Benchmark):
+    """Timoshenko cantilever under a parabolic end shear (resultant P along +y).
+
+    Beam x in [0, L], y in [-H/2, H/2], z in [0, B], nu = 0. With nu = 0 the 3D Saint-Venant
+    flexure solution is the plane-stress Timoshenko-Goodier one, independent of z:
+      sxx = -P (L - x) y / I,  txy = P (c^2 - y^2) / (2 I),  c = H/2, I = B H^3 / 12,
+      u = -P (L x - x^2/2) y / (E I) + P (c^2 y - y^3/3) / (2 I G) - y P / (kappa G A),
+      v = P (L x^2/2 - x^3/6) / (E I) + x P / (kappa G A),  w = 0,  kappa = 5/6.
+    The root face (x = 0) gets the exact u, v, w; the end face the consistent nodal loads of
+    the parabolic shear. The root rotation is fixed in the Timoshenko sense (zero mean
+    rotation of the cross section), so the tip deflection is exactly the Timoshenko formula
+      v(L) = P L^3 / (3 E I) + P L / (kappa G A).
+    Root stress: sxx extracted at the top fibre of the root (x = 0, y = +c) from the .frd
+    nodal stress (ccx extrapolates integration-point stress to the nodes and averages),
+    exact -P L c / I. This is the value an analyst reads; it converges one order slower than
+    the displacement.
+    """
+    name = "cantilever"
+    quantities = {"tip_deflection": "displacement", "root_stress": "stress"}
+    L, H, B = 5.0, 1.0, 1.0
+    E, P = 210000.0, 100.0
+    KAPPA = 5.0 / 6.0
+
+    @property
+    def I(self):
+        return self.B * self.H ** 3 / 12
+
+    @property
+    def G(self):
+        return self.E / 2
+
+    def root_ux(self, y):
+        c, P, I, G = self.H / 2, self.P, self.I, self.G
+        return P * (c * c * y - y ** 3 / 3) / (2 * I * G) - y * P / (self.KAPPA * G * self.H * self.B)
+
+    def exact(self):
+        tip = self.P * self.L ** 3 / (3 * self.E * self.I) + self.P * self.L / (self.KAPPA * self.G * self.H * self.B)
+        return {"tip_deflection": tip, "root_stress": -self.P * self.L * (self.H / 2) / self.I}
+
+    def case(self, kind, level):
+        L, H, B = self.L, self.H, self.B
+        m = meshing.block(kind, (5 * level, level, level), (L, H, B), origin=(0.0, -H / 2, 0.0))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        tip_line = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, 0))
+        top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
+        c = H / 2
+        loads = traction_forces(m, m.faces_where(lambda x, y, z: _close(x, L)),
+                                lambda x, y, z: (0.0, self.P * (c * c - y * y) / (2 * self.I), 0.0))
+        lines = [f"** Timoshenko cantilever, {kind}, level {level}: exact root displacement, "
+                 f"parabolic end shear P={self.P:g}"]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
+        lines += _material(self.E, 0.0)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY"]
+        for n in sorted(root):
+            lines.append(f"{n},1,1,{self.root_ux(m.nodes[n][1]):.12g}")
+            lines += [f"{n},2,2,0.", f"{n},3,3,0."]
+        lines.append("*CLOAD")
+        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
+        lines += ["*NODE PRINT,NSET=TIPLINE", "U", "*NODE PRINT,NSET=ROOT,TOTALS=ONLY", "RF",
+                  "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines),
+                    {"top_root": top_root})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top_root"]
+        return {"tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
+                "root_stress": sum(stress[n][0] for n in top) / len(top)}
+
+
+class GravityBar(Benchmark):
+    """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
+
+    Bar x in [0, L], y, z in [-A/2, A/2]. Exact solution (uniaxial stress, any nu):
+      sxx = rho g x,  u = rho g (x^2 - L^2 + nu (y^2 + z^2)) / (2E),
+      v = -nu rho g x y / E,  w = -nu rho g x z / E.
+    The x = L face gets the exact u, v, w (so the lateral contraction is not restrained);
+    the rest is free. Quantities: axial displacement of the free-end corner (0, -A/2, -A/2)
+    (a face centre is not a node of every mesh), exact -rho g (L^2 - nu A^2 / 2) / 2E, and
+    the mean .frd nodal sxx over the supported face, exact rho g L (uniform over the
+    section; a single corner node of a tet mesh sees 1 to 6 elements, which makes its
+    value erratic). Quadratic
+    elements contain the exact (quadratic) displacement field, so they reproduce it to
+    print precision on every mesh.
+    """
+    name = "gravity_bar"
+    quantities = {"tip_displacement": "displacement", "support_stress": "stress"}
+    L, A = 4.0, 1.0
+    E, NU, RHO, G = 210000.0, 0.3, 7.85e-3, 9810.0
+
+    def exact(self):
+        rg = self.RHO * self.G
+        tip = -rg * (self.L ** 2 - self.NU * self.A ** 2 / 2) / (2 * self.E)
+        return {"tip_displacement": tip, "support_stress": rg * self.L}
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        m = meshing.block(kind, (4 * level, level, level), (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        support = m.nodes_where(lambda x, y, z: _close(x, L))
+        tip = m.node_at((0.0, -A / 2, -A / 2))
+
+        rg, E, nu = self.RHO * self.G, self.E, self.NU
+        lines = [f"** Bar under self-weight, {kind}, level {level}: exact displacement on x=L"]
+        lines += m.inp_lines()
+        lines += _nset("SUPPORT", support) + _nset("TIP", [tip])
+        lines += _material(E, nu, self.RHO)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY"]
+        for n in sorted(support):
+            _, y, z = m.nodes[n]
+            lines.append(f"{n},1,1,{rg * nu * (y * y + z * z) / (2 * E):.12g}")
+            lines.append(f"{n},2,2,{-nu * rg * L * y / E:.12g}")
+            lines.append(f"{n},3,3,{-nu * rg * L * z / E:.12g}")
+        lines += ["*DLOAD", f"EALL,GRAV,{self.G:.12g},-1.,0.,0.",
+                  "*NODE PRINT,NSET=TIP", "U", "*NODE PRINT,NSET=SUPPORT,TOTALS=ONLY", "RF",
+                  "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, A / level, m.dof, "\n".join(lines), {"support": support})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIP")
+        stress = outputs.frd_field(frd, "STRESS")
+        support = case.probes["support"]
+        return {"tip_displacement": tip.rows[0][0],
+                "support_stress": sum(stress[n][0] for n in support) / len(support)}
+
+
+class Lame(Benchmark):
+    """Thick-walled cylinder under internal pressure p (Lamé), plane strain.
+
+    Quarter of the annulus a <= r <= b, 0 <= theta <= 90 deg, one layer of thickness T along
+    z: block(r, theta, z) mapped by (r cos theta, r sin theta, z), so quadratic elements get
+    curved edges and linear ones a faceted bore. Symmetry: u_y = 0 on y = 0, u_x = 0 on x = 0;
+    plane strain: u_z = 0 on both z faces (the 3D solution then is the plane-strain one,
+    independent of z). Internal pressure via *DLOAD Pn on the bore faces; outer surface free.
+      sr = A - B/r^2,  st = A + B/r^2,  A = p a^2/(b^2 - a^2),  B = A b^2,
+      u_r = (1 + nu)/E ((1 - 2 nu) A r + B/r).
+    Quantities at the bore (r = a), where the stress is largest: u_r (mean of the .dat nodal
+    displacement over the bore nodes) and sr, st from the .frd nodal stress, rotated into
+    (r, theta) at each bore node and averaged. The wall is meshed with n cells radially and
+    2n along the arc (cells of aspect about 1:1.2 at mid-wall), the layer is one radial cell
+    thick.
+    """
+    name = "lame"
+    quantities = {"bore_radial_displacement": "displacement", "bore_radial_stress": "stress",
+                  "bore_hoop_stress": "stress"}
+    A_IN, B_OUT = 1.0, 2.0
+    E, NU, P = 210000.0, 0.3, 100.0
+
+    def levels(self, kind):
+        # A single layer keeps the series cheap (n=128 linear: 200k DOF), and the bore stress
+        # gradient (2B/a^3 = 2.7 p per unit radius) needs the finer levels to reach the
+        # asymptotic range.
+        return [4, 8, 16, 32, 64, 128] if kind not in meshing.QUADRATIC else [2, 4, 8, 16, 32]
+
+    def _coefficients(self):
+        a, b = self.A_IN, self.B_OUT
+        A = self.P * a * a / (b * b - a * a)
+        return A, A * b * b
+
+    def exact(self):
+        A, B = self._coefficients()
+        a = self.A_IN
+        ur = (1 + self.NU) / self.E * ((1 - 2 * self.NU) * A * a + B / a)
+        return {"bore_radial_displacement": ur, "bore_radial_stress": A - B / (a * a),
+                "bore_hoop_stress": A + B / (a * a)}
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        thickness = (b - a) / level
+
+        def polar(rtz):
+            r, t, z = rtz
+            return (r * math.cos(t), r * math.sin(t), z)
+
+        m = meshing.block(kind, (level, 2 * level, 1), (b - a, math.pi / 2, thickness),
+                          origin=(a, 0.0, 0.0), mapping=polar)
+        bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), a))
+        faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y), a))
+        lines = [f"** Lame cylinder (plane strain quarter), {kind}, level {level}: "
+                 f"internal pressure {self.P:g}"]
+        lines += m.inp_lines()
+        lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
+        lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("ZFACES", m.nodes_where(lambda x, y, z: _close(z, 0) or _close(z, thickness)))
+        lines += _nset("BORE", bore)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "YSYM,2,2", "XSYM,1,1", "ZFACES,3,3", "*STEP", "*STATIC", "*DLOAD"]
+        lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
+        lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), {"bore": bore,
+                    "angles": {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in bore}})
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
+        stress = outputs.frd_field(frd, "STRESS")
+        angles = case.probes["angles"]
+        ur = sr = st = 0.0
+        for (n,), row in zip(disp.ids, disp.rows):
+            ur += row[0] * math.cos(angles[n]) + row[1] * math.sin(angles[n])
+        for n, t in angles.items():
+            sxx, syy, _, sxy = stress[n][:4]
+            c, s = math.cos(t), math.sin(t)
+            sr += sxx * c * c + syy * s * s + 2 * sxy * c * s
+            st += sxx * s * s + syy * c * c - 2 * sxy * c * s
+        count = len(angles)
+        return {"bore_radial_displacement": ur / len(disp.rows), "bore_radial_stress": sr / count,
+                "bore_hoop_stress": st / count}
+
+
+def _squared(t, n):
+    """Lattice coordinate t in [0, 1] (n cells, midside nodes at half steps) moved to t^2 at
+    the cell corners; a midside node stays at the midpoint of its moved corners (mapping it as
+    well would shift it toward the quarter point and spoil the quadratic elements)."""
+    k = round(2 * n * t)
+    if k % 2 == 0:
+        return (k / (2 * n)) ** 2
+    return (((k - 1) / (2 * n)) ** 2 + ((k + 1) / (2 * n)) ** 2) / 2
+
+
+class _EllipticQuarter(Benchmark):
+    """Shared geometry of NAFEMS LE1 and LE10: the quarter (x, y >= 0) of the region between
+    the ellipses (x/2)^2 + y^2 = 1 (inner) and (x/3.25)^2 + (y/2.75)^2 = 1 (outer), extruded
+    over z in [z0, z0 + t]; E = 210 GPa, nu = 0.3 (MPa and m).
+
+    Source: NAFEMS, "The Standard NAFEMS Benchmarks", TNSB Rev. 3, 1990 (tests LE1, LE10),
+    as restated in the Abaqus Benchmarks Manual (sections "LE1" and "LE10") and the
+    Code_Aster validation cases SSLP / SSLV of the same names; the NAFEMS report itself
+    was not available to check against.
+
+    Mesh: a structured block in (s, theta, z) mapped to
+      x = (2 + 1.25 s) cos(theta),  y = (1 + 1.75 s) sin(theta),  s in [0, 1], theta in [0, pi/2],
+    so both ellipses are exact at the nodes (midside nodes included) and D = (2, 0) is the
+    node s = theta = 0. The radial corner spacing is graded toward the inner ellipse, where the
+    stress concentrates (s = t^2 with t uniform, first ring 1/n^2 of the width): with uniform
+    s the D stress was still 2-8% off at the finest levels for most element types.
+    Stress at D = the .frd nodal value (ccx extrapolates integration-point stress to the nodes
+    and averages over the elements sharing the node).
+
+    The targets are 3-digit values of the plane-stress (LE1) / fine 3D (LE10) solution, not a
+    closed form, so the criterion is the finest mesh within 2%; the rate is only reported.
+    """
+    E, NU = 210000.0, 0.3
+    T, Z0 = 1.0, 0.0
+    TARGET = 0.0
+    finest_limit = 0.02
+    rate_criterion = False
+
+    def divisions(self, level):
+        raise NotImplementedError
+
+    def h(self, level):
+        raise NotImplementedError
+
+    def mesh(self, kind, level):
+        n_s = self.divisions(level)[0]
+
+        def mapping(p):
+            s, theta = _squared(p[0], n_s), p[1] * math.pi / 2
+            return ((2 + 1.25 * s) * math.cos(theta), (1 + 1.75 * s) * math.sin(theta), p[2])
+        return meshing.block(kind, self.divisions(level), (1.0, 1.0, self.T), (0.0, 0.0, self.Z0), mapping)
+
+    @staticmethod
+    def on_outer(x, y, z):
+        return abs((x / 3.25) ** 2 + (y / 2.75) ** 2 - 1) < 1e-9
+
+    def exact(self):
+        return {"syy_at_D": self.TARGET}
+
+    def extract(self, case, dat, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        d = case.probes["D"]
+        return {"syy_at_D": sum(stress[n][1] for n in d) / len(d)}
+
+    def _deck(self, kind, level, m, title, constraints, dload, probes):
+        lines = [f"** {title}, {kind}, level {level}"]
+        lines += m.inp_lines()
+        lines += _nset("D", probes)
+        lines += _material(self.E, self.NU)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY"]
+        lines += [f"{n},{first},{last},0." for n, first, last in constraints]
+        lines += ["*DLOAD"] + dload
+        lines += ["*NODE PRINT,NSET=D", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, self.h(level), m.dof, "\n".join(lines), {"D": probes})
+
+
+class NafemsLE1(_EllipticQuarter):
+    """NAFEMS LE1, elliptic membrane: uniform outward normal pressure 10 MPa on the outer
+    edge, ux = 0 on x = 0, uy = 0 on y = 0, plane stress, thickness 0.1. Target: syy at
+    D = (2, 0) = 92.7 MPa.
+
+    Plane stress as a thin 3D slab: the upper half z in [0, 0.05] of the 0.1 plate with
+    uz = 0 on the mid-plane z = 0 (symmetry) and both faces free (sigma_zz = 0 on them), one
+    element through the half thickness, so uz is (bi)linear in z and the slab behaves as a
+    generalised plane-stress membrane. Value at D = mean over the nodes on the line through D.
+    Refinement is in plane: level n = n elements radially, 2n around the quarter.
+    """
+    name = "nafems_le1"
+    quantities = {"syy_at_D": "stress"}
+    T = 0.05
+    TARGET = 92.7
+    PRESSURE = 10.0
+
+    def levels(self, kind):
+        return [1, 2, 4, 8] if kind in meshing.QUADRATIC else [2, 4, 8, 16, 32]
+
+    def divisions(self, level):
+        return (level, 2 * level, 1)
+
+    def h(self, level):
+        return 1.25 / level
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        constraints = [(n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0))]
+        constraints += [(n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0))]
+        constraints += [(n, 3, 3) for n in m.nodes_where(lambda x, y, z: _close(z, 0))]
+        dload = [f"{f.element},P{f.number},{-self.PRESSURE:.12g}" for f in m.faces_where(self.on_outer)]
+        d = m.nodes_where(lambda x, y, z: _close(x, 2) and _close(y, 0))
+        return self._deck(kind, level, m, "NAFEMS LE1 elliptic membrane", sorted(constraints), dload, d)
+
+
+class NafemsLE10(_EllipticQuarter):
+    """NAFEMS LE10, thick plate under pressure: thickness 0.6 (z in [-0.3, 0.3]), uniform
+    normal pressure 1 MPa on the top face z = 0.3; ux = 0 on x = 0, uy = 0 on y = 0,
+    ux = uy = 0 on the outer curved face, uz = 0 on the line of the outer face at z = 0.
+    Target: syy at D = (2, 0, 0.3) = -5.38 MPa (the single .frd node at D).
+    Level n = n elements through the thickness, 2n radially, 3n around the quarter (linear
+    levels are even, so the outer face has a node line at z = 0; quadratic elements have
+    midside nodes there).
+    """
+    name = "nafems_le10"
+    quantities = {"syy_at_D": "stress"}
+    T, Z0 = 0.6, -0.3
+    TARGET = -5.38
+    PRESSURE = 1.0
+
+    def divisions(self, level):
+        return (2 * level, 3 * level, level)
+
+    def h(self, level):
+        return 0.6 / level
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        outer = set(m.nodes_where(self.on_outer))
+        constraints = [(n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0)) if n not in outer]
+        constraints += [(n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0)) if n not in outer]
+        constraints += [(n, 1, 2) for n in outer]
+        constraints += [(n, 3, 3) for n in outer if _close(m.nodes[n][2], 0)]
+        dload = [f"{f.element},P{f.number},{self.PRESSURE:.12g}"
+                 for f in m.faces_where(lambda x, y, z: _close(z, 0.3))]
+        d = [m.node_at((2.0, 0.0, 0.3))]
+        return self._deck(kind, level, m, "NAFEMS LE10 thick plate", sorted(constraints), dload, d)
+
+
+BENCHMARKS = {b.name: b for b in (Cantilever(), GravityBar(), Lame(), NafemsLE1(), NafemsLE10())}

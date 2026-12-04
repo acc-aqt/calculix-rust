@@ -1,0 +1,16 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set TIPLINE and time  0.1000000E+01
+
+        22  1.426453E-15  2.168675E-01  8.943114E-15
+        55  1.604619E-16  2.168675E-01  8.959306E-15
+        88 -1.120188E-15  2.168675E-01  8.986761E-15
+
+ total force (fx,fy,fz) for set ROOT and time  0.1000000E+01
+
+       -8.441248E-12 -1.000000E+02 -4.503859E-12

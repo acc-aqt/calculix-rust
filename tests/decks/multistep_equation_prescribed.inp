@@ -1,0 +1,82 @@
+** Equation-tied C3D8 blocks under several steps: non-zero prescribed displacements on
+** independent DOFs of equations (offsets propagate to dependents), OP=MOD/NEW, amplitude.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,-0.1,0,1.1
+6,1,0,1
+7,1,1,1
+8,0,1.05,0.95
+9,1,0,0
+10,2,0,0
+11,2,1,0
+12,1,1,0
+13,1,0,1
+14,2.1,0,1
+15,2,1.1,1.05
+16,1,1,1
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+2,9,10,11,12,13,14,15,16
+*NSET,NSET=FIX
+1,4,5,8
+*BOUNDARY
+FIX,1,3
+*EQUATION
+2
+9,1,1.,2,1,-1.
+2
+9,2,1.,2,2,-1.
+2
+9,3,1.,2,3,-1.
+2
+3,1,2.,12,1,-2.
+2
+3,2,-0.5,12,2,0.5
+2
+3,3,4.,12,3,-4.
+2
+13,1,1.,6,1,-1.
+2
+13,2,1.,6,2,-1.
+2
+13,3,1.,6,3,-1.
+2
+16,1,1.,7,1,-1.
+2
+16,2,1.,7,2,-1.
+2
+16,3,1.,7,3,-1.
+*NSET,NSET=RIGHT
+10,11,14,15
+*AMPLITUDE,NAME=RAMP
+0.,0.,1.,0.5,2.,2.
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*STEP
+*STATIC
+*BOUNDARY
+2,1,1,0.001
+12,2,2,0.002
+*CLOAD
+15,3,-2.
+*NODE PRINT,NSET=NALL
+U,RF
+*NODE PRINT,NSET=FIX,TOTALS=YES
+RF
+*END STEP
+*STEP
+*STATIC
+*BOUNDARY,AMPLITUDE=RAMP
+2,1,1,0.004
+*END STEP
+*STEP
+*STATIC
+*BOUNDARY,OP=NEW
+FIX,1,3
+RIGHT,1,1,-0.003
+*END STEP

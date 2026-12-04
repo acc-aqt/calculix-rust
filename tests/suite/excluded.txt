@@ -1,0 +1,2 @@
+# In-scope CalculiX test-suite decks that are ill-posed for a ccx comparison.
+# Format: <deck name> <reason>. Read by scripts/classify_test_suite.py.

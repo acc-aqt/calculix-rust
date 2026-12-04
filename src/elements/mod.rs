@@ -1,0 +1,171 @@
+//! Element kernels. Each element type provides, in global coordinates with DOFs ordered
+//! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, its strains at the
+//! integration points in ccx order, the extrapolation of integration-point values to the
+//! nodes, and the consistent nodal forces of a face pressure and of a body force.
+
+mod c3d15;
+mod c3d20;
+mod c3d6;
+mod c3d8;
+mod c3d8r;
+mod face;
+mod isoparametric;
+mod tet;
+
+use c3d20::Integration;
+
+use crate::material::ElasticityMatrix;
+use crate::model::ElementType;
+use tet::Tet;
+
+/// Dense row-major element stiffness of size `3 * nodes`.
+pub struct ElementStiffness {
+    pub size: usize,
+    pub values: Vec<f64>,
+}
+
+impl ElementStiffness {
+    pub fn get(&self, row: usize, col: usize) -> f64 {
+        self.values[row * self.size + col]
+    }
+
+    pub fn times(&self, u: &[f64]) -> Vec<f64> {
+        (0..self.size)
+            .map(|r| (0..self.size).map(|c| self.get(r, c) * u[c]).sum())
+            .collect()
+    }
+}
+
+/// Fails with `Err(message)` on a degenerate (non-positive Jacobian) element.
+/// `hourglass_modulus` (ccx `stiff(1)`) scales C3D8R hourglass control; other types ignore it.
+pub fn stiffness(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    d: &ElasticityMatrix,
+    hourglass_modulus: f64,
+) -> std::result::Result<ElementStiffness, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::stiffness(coords, d),
+        ElementType::C3D8R => c3d8r::stiffness(coords, d, hourglass_modulus),
+        ElementType::C3D4 => tet::stiffness(Tet::Linear, coords, d),
+        ElementType::C3D10 => tet::stiffness(Tet::Quadratic, coords, d),
+        ElementType::C3D6 => c3d6::stiffness(coords, d),
+        ElementType::C3D15 => c3d15::stiffness(coords, d),
+        ElementType::C3D20 => c3d20::stiffness(Integration::Full, coords, d),
+        ElementType::C3D20R => c3d20::stiffness(Integration::Reduced, coords, d),
+    }
+}
+
+/// Consistent nodal forces (node-major, `3 * nodes`) of a uniform `pressure` on `face`
+/// (1-based ccx face number, checked against `ElementType::face_count` by the reader).
+/// Positive pressure pushes into the element; undeformed geometry.
+pub fn pressure_forces(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    face: usize,
+    pressure: f64,
+) -> Vec<f64> {
+    match kind {
+        ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+        ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
+        ElementType::C3D4 => tet::pressure_forces(Tet::Linear, coords, face, pressure),
+        ElementType::C3D10 => tet::pressure_forces(Tet::Quadratic, coords, face, pressure),
+        ElementType::C3D6 => c3d6::pressure_forces(coords, face, pressure),
+        ElementType::C3D15 => c3d15::pressure_forces(coords, face, pressure),
+        ElementType::C3D20 => c3d20::pressure_forces(Integration::Full, coords, face, pressure),
+        ElementType::C3D20R => c3d20::pressure_forces(Integration::Reduced, coords, face, pressure),
+    }
+}
+
+/// Consistent nodal forces (node-major, `3 * nodes`) of a uniform body force per unit
+/// volume (e.g. density times gravitational acceleration), integrated over the stiffness rule.
+pub fn body_forces(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    force_per_volume: [f64; 3],
+) -> std::result::Result<Vec<f64>, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
+        ElementType::C3D8R => c3d8r::body_forces(coords, force_per_volume),
+        ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force_per_volume),
+        ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force_per_volume),
+        ElementType::C3D6 => c3d6::body_forces(coords, force_per_volume),
+        ElementType::C3D15 => c3d15::body_forces(coords, force_per_volume),
+        ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force_per_volume),
+        ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force_per_volume),
+    }
+}
+
+/// Engineering strains (xx, yy, zz, xy, xz, yz) at each integration point, in ccx order,
+/// for node-major element displacements `u`.
+pub fn strains(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    u: &[f64],
+) -> std::result::Result<Vec<[f64; 6]>, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::strains(coords, u),
+        ElementType::C3D8R => c3d8r::strains(coords, u),
+        ElementType::C3D4 => tet::strains(Tet::Linear, coords, u),
+        ElementType::C3D10 => tet::strains(Tet::Quadratic, coords, u),
+        ElementType::C3D6 => c3d6::strains(coords, u),
+        ElementType::C3D15 => c3d15::strains(coords, u),
+        ElementType::C3D20 => c3d20::strains(Integration::Full, coords, u),
+        ElementType::C3D20R => c3d20::strains(Integration::Reduced, coords, u),
+    }
+}
+
+/// Tensors given at the integration points (ccx order) extrapolated to the element nodes
+/// exactly as ccx extrapolate.f does (before nodal averaging).
+pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    match kind {
+        ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D8R => vec![at_points[0]; 8],
+        ElementType::C3D4 => tet::extrapolate(Tet::Linear, at_points),
+        ElementType::C3D10 => tet::extrapolate(Tet::Quadratic, at_points),
+        ElementType::C3D6 => c3d6::extrapolate(at_points),
+        ElementType::C3D15 => c3d15::extrapolate(at_points),
+        ElementType::C3D20 => c3d20::extrapolate(Integration::Full, at_points),
+        ElementType::C3D20R => c3d20::extrapolate(Integration::Reduced, at_points),
+    }
+}
+
+/// `matrix · at_points` per tensor component: row = node, column = integration point.
+fn extrapolate_with<const POINTS: usize>(
+    matrix: &[[f64; POINTS]],
+    at_points: &[[f64; 6]],
+) -> Vec<[f64; 6]> {
+    matrix
+        .iter()
+        .map(|weights| {
+            let mut value = [0.0; 6];
+            for (weight, point) in weights.iter().zip(at_points) {
+                for (v, p) in value.iter_mut().zip(point) {
+                    *v += weight * p;
+                }
+            }
+            value
+        })
+        .collect()
+}
+
+/// Appends one value per midside node: the mean of its two edge corners (extrapolate.f).
+fn push_midside_means(nodes: &mut Vec<[f64; 6]>, edges: &[[usize; 2]]) {
+    for &[a, b] in edges {
+        let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
+        nodes.push(mean);
+    }
+}
+
+/// Midside nodes as pairs of element-local corner indices (0-based), in node order after
+/// the corners; empty for linear elements.
+pub fn midside_edges(kind: ElementType) -> &'static [[usize; 2]] {
+    match kind {
+        ElementType::C3D8 | ElementType::C3D8R => &[],
+        ElementType::C3D4 => tet::midside_edges(Tet::Linear),
+        ElementType::C3D10 => tet::midside_edges(Tet::Quadratic),
+        ElementType::C3D6 => &[],
+        ElementType::C3D15 => &c3d15::MIDSIDE_EDGES,
+        ElementType::C3D20 | ElementType::C3D20R => &c3d20::MIDSIDE_EDGES,
+    }
+}
