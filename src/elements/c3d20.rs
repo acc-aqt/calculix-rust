@@ -156,11 +156,7 @@ pub fn pressure_forces(
     let nodes = FACES[face - 1];
     let face_coords = nodes.map(|n| coords[n]);
     let face_forces = face::quad8_pressure(&face_coords, pressure, face_points(integration));
-    let mut forces = vec![0.0; 3 * NODES];
-    for (node, force) in nodes.into_iter().zip(face_forces) {
-        forces[3 * node..3 * node + 3].copy_from_slice(&force);
-    }
-    forces
+    face::scatter(NODES, &nodes, &face_forces)
 }
 
 pub fn body_forces(
@@ -231,24 +227,10 @@ const A27: [[f64; 27]; NODES] = [
 /// gives each midside node the mean of its edge corners.
 pub fn extrapolate(integration: Integration, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match integration {
-        Integration::Full => A27
-            .iter()
-            .map(|weights| {
-                let mut value = [0.0; 6];
-                for (weight, point) in weights.iter().zip(at_points) {
-                    for (v, p) in value.iter_mut().zip(point) {
-                        *v += weight * p;
-                    }
-                }
-                value
-            })
-            .collect(),
+        Integration::Full => super::extrapolate_with(&A27, at_points),
         Integration::Reduced => {
             let mut nodal = c3d8::extrapolate(at_points);
-            for [a, b] in MIDSIDE_EDGES {
-                let mean = std::array::from_fn(|k| (nodal[a][k] + nodal[b][k]) / 2.0);
-                nodal.push(mean);
-            }
+            super::push_midside_means(&mut nodal, &MIDSIDE_EDGES);
             nodal
         }
     }

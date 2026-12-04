@@ -104,30 +104,19 @@ pub fn stiffness(
 /// C3D4 faces use the 1-point gauss2d4 rule, C3D10 faces the 3-point gauss2d5 rule.
 pub fn pressure_forces(tet: Tet, coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
     let table = FACES[face - 1];
-    let mut forces = vec![0.0; 3 * coords.len()];
-    let mut scatter = |nodes: &[usize], face_forces: &[[f64; 3]]| {
-        for (&node, force) in nodes.iter().zip(face_forces) {
-            forces[3 * node..3 * node + 3].copy_from_slice(force);
-        }
-    };
     match tet {
         Tet::Linear => {
             let nodes = [table[0], table[1], table[2]];
             let corners = nodes.map(|n| coords[n]);
-            scatter(
-                &nodes,
-                &face::tri3_pressure(&corners, pressure, &TRI_GAUSS_1),
-            );
+            let face_forces = face::tri3_pressure(&corners, pressure, &TRI_GAUSS_1);
+            face::scatter(coords.len(), &nodes, &face_forces)
         }
         Tet::Quadratic => {
             let points = table.map(|n| coords[n]);
-            scatter(
-                &table,
-                &face::tri6_pressure(&points, pressure, &TRI_GAUSS_3),
-            );
+            let face_forces = face::tri6_pressure(&points, pressure, &TRI_GAUSS_3);
+            face::scatter(coords.len(), &table, &face_forces)
         }
     }
-    forces
 }
 
 pub fn body_forces(
@@ -147,8 +136,11 @@ pub fn strains(tet: Tet, coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
 /// ccx extrapolate.f `a4` literals: IP i (gauss3d5) to corner node i.
-const A4_DIAGONAL: f64 = 1.92705;
-const A4_OFF_DIAGONAL: f64 = -0.30902;
+const A4: [[f64; 4]; 4] = {
+    const D: f64 = 1.92705;
+    const O: f64 = -0.30902;
+    [[D, O, O, O], [O, D, O, O], [O, O, D, O], [O, O, O, D]]
+};
 
 /// Integration-point tensors extrapolated to the nodes (extrapolate.f): C3D4 copies its
 /// single point to all nodes; C3D10 applies `a4` to the corners and takes the mean of the
@@ -157,26 +149,8 @@ pub fn extrapolate(tet: Tet, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match tet {
         Tet::Linear => vec![at_points[0]; 4],
         Tet::Quadratic => {
-            let mut nodes: Vec<[f64; 6]> = (0..4)
-                .map(|corner| {
-                    let mut value = [0.0; 6];
-                    for (ip, point) in at_points.iter().enumerate() {
-                        let weight = if ip == corner {
-                            A4_DIAGONAL
-                        } else {
-                            A4_OFF_DIAGONAL
-                        };
-                        for (v, p) in value.iter_mut().zip(point) {
-                            *v += weight * p;
-                        }
-                    }
-                    value
-                })
-                .collect();
-            for [a, b] in EDGES {
-                let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
-                nodes.push(mean);
-            }
+            let mut nodes = super::extrapolate_with(&A4, at_points);
+            super::push_midside_means(&mut nodes, &EDGES);
             nodes
         }
     }

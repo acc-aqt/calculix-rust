@@ -130,6 +130,33 @@ pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f
     }
 }
 
+/// `matrix · at_points` per tensor component: row = node, column = integration point.
+fn extrapolate_with<const POINTS: usize>(
+    matrix: &[[f64; POINTS]],
+    at_points: &[[f64; 6]],
+) -> Vec<[f64; 6]> {
+    matrix
+        .iter()
+        .map(|weights| {
+            let mut value = [0.0; 6];
+            for (weight, point) in weights.iter().zip(at_points) {
+                for (v, p) in value.iter_mut().zip(point) {
+                    *v += weight * p;
+                }
+            }
+            value
+        })
+        .collect()
+}
+
+/// Appends one value per midside node: the mean of its two edge corners (extrapolate.f).
+fn push_midside_means(nodes: &mut Vec<[f64; 6]>, edges: &[[usize; 2]]) {
+    for &[a, b] in edges {
+        let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
+        nodes.push(mean);
+    }
+}
+
 /// Midside nodes as pairs of element-local corner indices (0-based), in node order after
 /// the corners; empty for linear elements.
 pub fn midside_edges(kind: ElementType) -> &'static [[usize; 2]] {

@@ -121,11 +121,7 @@ pub fn rectangular_axes(a: [f64; 3], b: [f64; 3]) -> Option<Axes> {
         return None;
     }
     let e2 = normalized(normal_part)?;
-    let e3 = [
-        e1[1] * e2[2] - e1[2] * e2[1],
-        e1[2] * e2[0] - e1[0] * e2[2],
-        e1[0] * e2[1] - e1[1] * e2[0],
-    ];
+    let e3 = cross(e1, e2);
     Some([0, 1, 2].map(|i| [e1[i], e2[i], e3[i]]))
 }
 
@@ -147,11 +143,7 @@ pub fn cylindrical_axes(a: [f64; 3], b: [f64; 3], point: [f64; 3]) -> Axes {
         };
     }
     let e1 = normalized(e1).expect("non-zero radial direction");
-    let e2 = [
-        e3[1] * e1[2] - e1[1] * e3[2],
-        e3[2] * e1[0] - e1[2] * e3[0],
-        e3[0] * e1[1] - e1[0] * e3[1],
-    ];
+    let e2 = cross(e3, e1);
     [0, 1, 2].map(|i| [e1[i], e2[i], e3[i]])
 }
 
@@ -182,6 +174,14 @@ pub fn rotate_about_local_axis(axes: &Axes, axis: usize, degrees: f64) -> Axes {
         rotation.map(|row| (0..3).map(|j| row[j] * axes[j][column]).sum())
     };
     rectangular_axes(rotated(0), rotated(1)).expect("rotation keeps the axes orthonormal")
+}
+
+pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {

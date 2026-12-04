@@ -2,6 +2,8 @@
 //! shape4q.f). Face nodes are given in the element's face-table order, which makes
 //! `t_xi x t_eta` the outward normal scaled by the area Jacobian.
 
+use crate::material::cross;
+
 /// A face integration point: natural coordinates (xi, eta) and weight.
 pub type FacePoint = ([f64; 2], f64);
 
@@ -182,10 +184,12 @@ fn quad8_shape(xi: f64, eta: f64) -> ([f64; 8], [[f64; 2]; 8]) {
     (shape, derivatives)
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+/// Element nodal forces (node-major, `3 * node_count`) from the forces on a face's nodes,
+/// given as element-local node indices.
+pub fn scatter(node_count: usize, face_nodes: &[usize], face_forces: &[[f64; 3]]) -> Vec<f64> {
+    let mut forces = vec![0.0; 3 * node_count];
+    for (&node, force) in face_nodes.iter().zip(face_forces) {
+        forces[3 * node..3 * node + 3].copy_from_slice(force);
+    }
+    forces
 }

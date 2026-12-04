@@ -83,19 +83,10 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f
             face::quad4_pressure(&corners, pressure, &QUAD_GAUSS_1).to_vec(),
         )
     };
-    let mut forces = vec![0.0; 3 * coords.len()];
-    for (&node, force) in nodes.iter().zip(&face_forces) {
-        forces[3 * node..3 * node + 3].copy_from_slice(force);
-    }
-    forces
+    face::scatter(coords.len(), nodes, &face_forces)
 }
 
 /// Integration-point tensors extrapolated to the six nodes (extrapolate.f).
 pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
-    EXTRAPOLATION
-        .iter()
-        .map(|weights| {
-            std::array::from_fn(|k| weights.iter().zip(at_points).map(|(w, p)| w * p[k]).sum())
-        })
-        .collect()
+    super::extrapolate_with(&EXTRAPOLATION, at_points)
 }

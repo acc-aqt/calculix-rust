@@ -2,9 +2,12 @@
 //! hourglass control (ccx shape8hr.f, hgstiffness.f). Shares geometry with C3D8.
 
 use super::ElementStiffness;
-use super::c3d8::{self, FACES, NODES, SIZE};
-use super::face::{self, QUAD_GAUSS_1};
+use super::c3d8::{self, Hex8, NODES};
+use super::face::QUAD_GAUSS_1;
+use super::isoparametric::{self, Shape};
 use crate::material::ElasticityMatrix;
+
+const SIZE: usize = 3 * NODES;
 
 /// Hourglass base vectors (shape8hr.f `gb`), one row per node.
 const HOURGLASS_BASE: [[f64; 4]; NODES] = [
@@ -26,8 +29,8 @@ const HOURGLASS_SCALE: f64 = 0.005;
 fn mean_gradient(coords: &[[f64; 3]]) -> Result<([[f64; 3]; NODES], f64), String> {
     let mut sum = [[0.0; 3]; NODES];
     let mut volume = 0.0;
-    for point in c3d8::integration_points() {
-        let (scaled, det) = c3d8::det_scaled_derivatives(coords, point);
+    for (point, _) in c3d8::integration_points() {
+        let (scaled, det) = isoparametric::det_scaled_derivatives(coords, &Hex8.derivatives(point));
         for (s, g) in sum.iter_mut().zip(scaled) {
             for j in 0..3 {
                 s[j] += g[j];
@@ -68,7 +71,7 @@ pub fn stiffness(
     hourglass_modulus: f64,
 ) -> Result<ElementStiffness, String> {
     let (gradient, volume) = mean_gradient(coords)?;
-    let b = c3d8::b_matrix(&gradient);
+    let b = isoparametric::b_matrix(&gradient);
     let mut k = vec![0.0; SIZE * SIZE];
     let mut db = [[0.0; SIZE]; 6];
     for i in 0..6 {
@@ -99,14 +102,7 @@ pub fn stiffness(
 
 /// One-point face rule (ccx gauss2d1), unlike C3D8's 2x2.
 pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
-    let nodes = FACES[face - 1];
-    let corners = nodes.map(|n| coords[n]);
-    let face_forces = face::quad4_pressure(&corners, pressure, &QUAD_GAUSS_1);
-    let mut forces = vec![0.0; SIZE];
-    for (node, force) in nodes.into_iter().zip(face_forces) {
-        forces[3 * node..3 * node + 3].copy_from_slice(&force);
-    }
-    forces
+    c3d8::quad_face_forces(coords, face, pressure, &QUAD_GAUSS_1)
 }
 
 /// One-point rule with N = 1/8: each node carries V/8.
@@ -120,7 +116,7 @@ pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Ve
 /// The single (mean) engineering strain.
 pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     let (gradient, _) = mean_gradient(coords)?;
-    let b = c3d8::b_matrix(&gradient);
+    let b = isoparametric::b_matrix(&gradient);
     Ok(vec![b.map(|row| {
         row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()
     })])

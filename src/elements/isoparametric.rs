@@ -110,16 +110,7 @@ fn global_derivatives(
     coords: &[[f64; 3]],
     local: &[[f64; 3]],
 ) -> Result<(Vec<[f64; 3]>, f64), String> {
-    // jacobian[i][j] = d x_j / d xi_i
-    let mut jacobian = [[0.0; 3]; 3];
-    for (dn, x) in local.iter().zip(coords) {
-        for i in 0..3 {
-            for j in 0..3 {
-                jacobian[i][j] += dn[i] * x[j];
-            }
-        }
-    }
-    let (inverse, det) = invert3(&jacobian);
+    let (inverse, det) = invert3(&jacobian(coords, local));
     if det < 1e-20 {
         return Err(format!("nonpositive jacobian ({det:e})"));
     }
@@ -130,24 +121,57 @@ fn global_derivatives(
     Ok((global, det))
 }
 
+/// `det J · dN/dx` and det J (adjugate form, no inversion, no Jacobian check): C3D8R
+/// sums these over its points to get the volume-averaged gradient.
+pub(super) fn det_scaled_derivatives(
+    coords: &[[f64; 3]],
+    local: &[[f64; 3]],
+) -> (Vec<[f64; 3]>, f64) {
+    let (adjugate, det) = adjugate3(&jacobian(coords, local));
+    let scaled = local
+        .iter()
+        .map(|dn| [0, 1, 2].map(|j| (0..3).map(|i| adjugate[j][i] * dn[i]).sum()))
+        .collect();
+    (scaled, det)
+}
+
+/// `jacobian[i][j] = d x_j / d xi_i`.
+fn jacobian(coords: &[[f64; 3]], local: &[[f64; 3]]) -> [[f64; 3]; 3] {
+    let mut jacobian = [[0.0; 3]; 3];
+    for (dn, x) in local.iter().zip(coords) {
+        for i in 0..3 {
+            for j in 0..3 {
+                jacobian[i][j] += dn[i] * x[j];
+            }
+        }
+    }
+    jacobian
+}
+
 fn invert3(m: &[[f64; 3]; 3]) -> ([[f64; 3]; 3], f64) {
+    let (adjugate, det) = adjugate3(m);
+    (adjugate.map(|row| row.map(|value| value / det)), det)
+}
+
+/// Adjugate (transposed cofactor matrix) and determinant: `inverse = adjugate / det`.
+fn adjugate3(m: &[[f64; 3]; 3]) -> ([[f64; 3]; 3], f64) {
     let cofactor = |r: usize, c: usize| {
         let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
         let (c1, c2) = ((c + 1) % 3, (c + 2) % 3);
         m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]
     };
     let det = (0..3).map(|c| m[0][c] * cofactor(0, c)).sum::<f64>();
-    let mut inverse = [[0.0; 3]; 3];
-    for (r, row) in inverse.iter_mut().enumerate() {
+    let mut adjugate = [[0.0; 3]; 3];
+    for (r, row) in adjugate.iter_mut().enumerate() {
         for (c, value) in row.iter_mut().enumerate() {
-            *value = cofactor(c, r) / det;
+            *value = cofactor(c, r);
         }
     }
-    (inverse, det)
+    (adjugate, det)
 }
 
 /// Strain-displacement matrix, 6 rows of `3 * nodes`.
-fn b_matrix(dn: &[[f64; 3]]) -> [Vec<f64>; 6] {
+pub(super) fn b_matrix(dn: &[[f64; 3]]) -> [Vec<f64>; 6] {
     let mut b: [Vec<f64>; 6] = std::array::from_fn(|_| vec![0.0; 3 * dn.len()]);
     for (a, &[dx, dy, dz]) in dn.iter().enumerate() {
         let (ux, uy, uz) = (3 * a, 3 * a + 1, 3 * a + 2);
