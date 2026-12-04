@@ -34,10 +34,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import NullFormatter  # noqa: E402
 
 import outputs  # noqa: E402
+from ccx_binary import DEFAULT_CCX, ccx_version  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable
-DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write"]
 SOFT_GOAL_DOFS = 100_000
 HARNESSES = ("accuracy", "suite", "perf")
@@ -147,16 +147,11 @@ def read_classification(path):
 # ---------------------------------------------------------------- environment
 
 def command_output(command):
-    """stdout of command ("" if it cannot run); ccx -v exits non-zero, so the code is ignored."""
+    """stdout of command ("" if it cannot run); the exit code is ignored."""
     try:
         return subprocess.run(command, capture_output=True, text=True).stdout.strip()
     except OSError:
         return ""
-
-
-def ccx_version(ccx):
-    match = re.search(r"Version\s+(\S+)", command_output([str(ccx), "-v"]))
-    return f"CalculiX {match.group(1)} ({ccx})" if match else "unknown"
 
 
 def collect_environment(ccx):
@@ -168,7 +163,7 @@ def collect_environment(ccx):
     return {
         "measured (date)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "ccx-rs commit": commit,
-        "ccx version": ccx_version(ccx),
+        "ccx version": f"CalculiX {version} ({ccx})" if (version := ccx_version(ccx)) else "unknown",
         "machine": command_output(["sysctl", "-n", "machdep.cpu.brand_string"]) or platform.processor(),
         "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
         "cores": str(os.cpu_count()),

@@ -25,9 +25,9 @@ from pathlib import Path
 import mesh as meshing
 import outputs
 from benchmarks import BENCHMARKS
+from ccx_binary import DEFAULT_CCX
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
 RATE_SLACK = 0.3
 # Expected asymptotic rate of |error| in the element size h, by element order.
 EXPECTED_RATE = {("displacement", False): 2.0, ("displacement", True): 3.0,

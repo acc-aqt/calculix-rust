@@ -13,7 +13,6 @@ The ccx binary defaults to $CCX, else the calculix-bench micromamba env.
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -21,20 +20,14 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "bench"))
+from ccx_binary import DEFAULT_CCX, ccx_version  # noqa: E402
+
 DECKS = REPO / "tests" / "decks"
 REFERENCE = REPO / "tests" / "reference"
-DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
 EXPECTED_VERSION = "2.24"
 # .frd header lines that change on every ccx run (run stamps, not results).
 RUN_STAMP_PREFIXES = ("    1UDATE", "    1UTIME", "    1UCOMPILETIME", "    1UHOST")
-
-
-def ccx_version(ccx: str) -> str:
-    out = subprocess.run([ccx, "-v"], capture_output=True, text=True).stdout
-    match = re.search(r"Version\s+(\S+)", out)
-    if not match:
-        sys.exit(f"cannot determine ccx version from: {out!r}")
-    return match.group(1)
 
 
 def without_run_stamps(text: str) -> list[str]:

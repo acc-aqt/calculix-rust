@@ -29,10 +29,10 @@ from pathlib import Path
 
 import outputs
 import sweep
+from ccx_binary import DEFAULT_CCX
 
 REPO = Path(__file__).resolve().parent.parent
 CCX_RS = REPO / "target/release/ccx-rs"
-DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
 REAL_DECKS = REPO / "bench/decks"
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write", "total"]
 COLUMNS = (["case", "kind", "source", "nodes", "dofs", "equations", "solver", "threads",
