@@ -131,6 +131,19 @@ impl DofMap {
         }
     }
 
+    /// The node of each free unknown, by unknown index.
+    pub fn unknown_nodes(&self) -> Vec<NodeId> {
+        let mut nodes = vec![0; self.count];
+        for (node, slots) in self.kinds.iter().enumerate() {
+            for slot in slots {
+                if let DofKind::Free(eq) = *slot {
+                    nodes[eq] = node;
+                }
+            }
+        }
+        nodes
+    }
+
     /// The displacement of (node, direction 0..3) in terms of the free unknowns.
     pub fn expansion(&self, node: NodeId, direction: usize) -> &Affine {
         &self.expansions[node][direction]
