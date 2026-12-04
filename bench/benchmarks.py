@@ -11,6 +11,7 @@ Both benchmarks here prescribe the exact elasticity solution on the supported fa
 clamping it, so the FE problem converges to the closed-form solution itself and the error has
 no boundary-layer component that the formula does not describe.
 """
+import math
 from dataclasses import dataclass
 
 import mesh as meshing
@@ -199,4 +200,87 @@ class GravityBar(Benchmark):
                 "support_stress": sum(stress[n][0] for n in support) / len(support)}
 
 
-BENCHMARKS = {b.name: b for b in (Cantilever(), GravityBar())}
+class Lame(Benchmark):
+    """Thick-walled cylinder under internal pressure p (Lamé), plane strain.
+
+    Quarter of the annulus a <= r <= b, 0 <= theta <= 90 deg, one layer of thickness T along
+    z: block(r, theta, z) mapped by (r cos theta, r sin theta, z), so quadratic elements get
+    curved edges and linear ones a faceted bore. Symmetry: u_y = 0 on y = 0, u_x = 0 on x = 0;
+    plane strain: u_z = 0 on both z faces (the 3D solution then is the plane-strain one,
+    independent of z). Internal pressure via *DLOAD Pn on the bore faces; outer surface free.
+      sr = A - B/r^2,  st = A + B/r^2,  A = p a^2/(b^2 - a^2),  B = A b^2,
+      u_r = (1 + nu)/E ((1 - 2 nu) A r + B/r).
+    Quantities at the bore (r = a), where the stress is largest: u_r (mean of the .dat nodal
+    displacement over the bore nodes) and sr, st from the .frd nodal stress, rotated into
+    (r, theta) at each bore node and averaged. The wall is meshed with n cells radially and
+    2n along the arc (cells of aspect about 1:1.2 at mid-wall), the layer is one radial cell
+    thick.
+    """
+    name = "lame"
+    quantities = {"bore_radial_displacement": "displacement", "bore_radial_stress": "stress",
+                  "bore_hoop_stress": "stress"}
+    A_IN, B_OUT = 1.0, 2.0
+    E, NU, P = 210000.0, 0.3, 100.0
+
+    def levels(self, kind):
+        # A single layer keeps the series cheap (n=128 linear: 200k DOF), and the bore stress
+        # gradient (2B/a^3 = 2.7 p per unit radius) needs the finer levels to reach the
+        # asymptotic range.
+        return [4, 8, 16, 32, 64, 128] if kind not in meshing.QUADRATIC else [2, 4, 8, 16, 32]
+
+    def _coefficients(self):
+        a, b = self.A_IN, self.B_OUT
+        A = self.P * a * a / (b * b - a * a)
+        return A, A * b * b
+
+    def exact(self):
+        A, B = self._coefficients()
+        a = self.A_IN
+        ur = (1 + self.NU) / self.E * ((1 - 2 * self.NU) * A * a + B / a)
+        return {"bore_radial_displacement": ur, "bore_radial_stress": A - B / (a * a),
+                "bore_hoop_stress": A + B / (a * a)}
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        thickness = (b - a) / level
+
+        def polar(rtz):
+            r, t, z = rtz
+            return (r * math.cos(t), r * math.sin(t), z)
+
+        m = meshing.block(kind, (level, 2 * level, 1), (b - a, math.pi / 2, thickness),
+                          origin=(a, 0.0, 0.0), mapping=polar)
+        bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), a))
+        faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y), a))
+        lines = [f"** Lame cylinder (plane strain quarter), {kind}, level {level}: "
+                 f"internal pressure {self.P:g}"]
+        lines += m.inp_lines()
+        lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
+        lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("ZFACES", m.nodes_where(lambda x, y, z: _close(z, 0) or _close(z, thickness)))
+        lines += _nset("BORE", bore)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "YSYM,2,2", "XSYM,1,1", "ZFACES,3,3", "*STEP", "*STATIC", "*DLOAD"]
+        lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
+        lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), {"bore": bore,
+                    "angles": {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in bore}})
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
+        stress = outputs.frd_field(frd, "STRESS")
+        angles = case.probes["angles"]
+        ur = sr = st = 0.0
+        for (n,), row in zip(disp.ids, disp.rows):
+            ur += row[0] * math.cos(angles[n]) + row[1] * math.sin(angles[n])
+        for n, t in angles.items():
+            sxx, syy, _, sxy = stress[n][:4]
+            c, s = math.cos(t), math.sin(t)
+            sr += sxx * c * c + syy * s * s + 2 * sxy * c * s
+            st += sxx * s * s + syy * c * c - 2 * sxy * c * s
+        count = len(angles)
+        return {"bore_radial_displacement": ur / len(disp.rows), "bore_radial_stress": sr / count,
+                "bore_hoop_stress": st / count}
+
+
+BENCHMARKS = {b.name: b for b in (Cantilever(), GravityBar(), Lame())}

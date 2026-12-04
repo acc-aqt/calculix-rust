@@ -119,3 +119,65 @@ fn quadratic_elements_reproduce_the_self_weight_solution() {
         );
     }
 }
+
+/// Lamé cylinder, plane strain: a = 1, b = 2, internal pressure p = 100, E = 210000, nu = 0.3.
+/// sr = A - B/r^2, st = A + B/r^2 with A = p a^2/(b^2 - a^2) = 100/3, B = A b^2 = 400/3;
+/// u_r = (1 + nu)/E ((1 - 2 nu) A r + B/r).
+const LAME_HOOP_INNER: f64 = 500.0 / 3.0;
+const LAME_RADIAL_INNER: f64 = -100.0;
+const LAME_UR_INNER: f64 = 1.3 / 210_000.0 * (0.4 * 100.0 / 3.0 + 400.0 / 3.0);
+
+/// Relative errors of (u_r, sr, st) averaged over the inner-surface nodes (r = 1).
+fn lame(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let disp = out.frd.result(1, "DISP");
+    let stress = out.frd.result(1, "STRESS");
+    let value = |rows: &[common::frd::FrdRow], node: usize| -> Vec<f64> {
+        rows.iter().find(|r| r.node == node).unwrap().values.clone()
+    };
+    let (mut ur, mut sr, mut st, mut count) = (0.0, 0.0, 0.0, 0.0);
+    for node in &out.frd.nodes {
+        let (x, y) = (node.values[0], node.values[1]);
+        let r = x.hypot(y);
+        if (r - 1.0).abs() > 1e-6 {
+            continue;
+        }
+        let (c, s) = (x / r, y / r);
+        let u = value(&disp.rows, node.node);
+        let t = value(&stress.rows, node.node);
+        ur += u[0] * c + u[1] * s;
+        sr += t[0] * c * c + t[1] * s * s + 2.0 * t[3] * c * s;
+        st += t[0] * s * s + t[1] * c * c - 2.0 * t[3] * c * s;
+        count += 1.0;
+    }
+    assert!(count > 0.0, "no inner-surface node");
+    (
+        relative_error(ur / count, LAME_UR_INNER),
+        relative_error(sr / count, LAME_RADIAL_INNER),
+        relative_error(st / count, LAME_HOOP_INNER),
+    )
+}
+
+#[test]
+fn c3d20_lame_cylinder_matches_the_closed_form_on_a_coarse_curved_mesh() {
+    let (ur, sr, st) = lame("lame_c3d20_n4");
+    assert!(ur.abs() < 1e-4, "u_r error {ur}");
+    assert!(st.abs() < 0.015, "hoop stress error {st}");
+    assert!(sr.abs() < 0.06, "radial stress error {sr}");
+}
+
+#[test]
+fn c3d8_lame_cylinder_converges_toward_the_closed_form() {
+    let (ur_coarse, sr_coarse, st_coarse) = lame("lame_c3d8_n4");
+    let (ur_fine, sr_fine, st_fine) = lame("lame_c3d8_n8");
+    let rate = (ur_coarse / ur_fine).abs().log2();
+    assert!(
+        rate > 1.7,
+        "u_r rate {rate} (errors {ur_coarse}, {ur_fine})"
+    );
+    assert!(ur_fine.abs() < 0.005, "n=8 u_r error {ur_fine}");
+    assert!(
+        st_fine.abs() < st_coarse.abs() && sr_fine.abs() < sr_coarse.abs(),
+        "bore stress errors must drop: hoop {st_coarse} -> {st_fine}, radial {sr_coarse} -> {sr_fine}"
+    );
+}
