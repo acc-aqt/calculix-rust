@@ -10,8 +10,10 @@ with hyperfine (that first run is the warm-up). Rows go to the CSV as they finis
 
 Usage (repo root, calculix-bench python, after `cargo build --release`):
   python3 bench/perf.py [--sizes 1000,10000,100000,300000] [--kinds C3D10,C3D20R]
-                        [--threads 1,10] [--runs 5] [--no-real] [--out bench/results/perf.csv]
-                        [--work DIR] [--ccx PATH] [--reference PATH]
+                        [--threads 1,10] [--runs 5] [--no-real] [--no-sweep] [--append]
+                        [--out bench/results/perf.csv] [--work DIR] [--ccx PATH] [--reference PATH]
+Run it on an otherwise idle machine that cannot sleep (`caffeinate -dimsu python3 ...`):
+hyperfine measures wall time, so a system sleep inflates a run (visible as max_s >> median_s).
 """
 import argparse
 import csv
@@ -150,6 +152,9 @@ def main():
     parser.add_argument("--threads", default="1,10")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--no-real", action="store_true", help="skip bench/decks")
+    parser.add_argument("--no-sweep", action="store_true", help="only the real decks")
+    parser.add_argument("--append", action="store_true",
+                        help="keep the rows already in --out (resume an interrupted run)")
     parser.add_argument("--out", type=Path, default=REPO / "bench/results/perf.csv")
     parser.add_argument("--work", type=Path, help="keep run directories here")
     parser.add_argument("--ccx", type=Path, default=DEFAULT_CCX, help="timed ccx binary")
@@ -166,6 +171,9 @@ def main():
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
     rows = []
+    if args.append and args.out.exists():
+        with open(args.out) as f:
+            rows = list(csv.DictReader(f))
 
     def write_row(row):
         rows.append(row)
@@ -174,7 +182,7 @@ def main():
             writer.writeheader()
             writer.writerows(rows)
 
-    sizes = [int(s) for s in args.sizes.split(",")]
+    sizes = [] if args.no_sweep else [int(s) for s in args.sizes.split(",")]
     for case in cases(args.kinds.split(","), sizes, not args.no_real):
         measure(*case, args, write_row)
     print(f"wrote {args.out} ({len(rows)} rows); run directories in {args.work}")
