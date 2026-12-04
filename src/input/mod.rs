@@ -8,6 +8,7 @@ mod loads;
 
 use std::collections::BTreeMap;
 
+use crate::constraints::SMALL_DEPENDENT_COEFFICIENT;
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
@@ -191,7 +192,7 @@ impl DeckReader {
         }
         for id in self.steps.iter().flat_map(|step| step.gravity.keys()) {
             let element = &self.model.elements[self.model.element_index[id]];
-            let material = &self.model.materials[element.material.expect("checked above")];
+            let material = self.model.material_of(element);
             if material.density.is_none() {
                 return Err(Error::Model(format!(
                     "element {id} has a GRAV load but material {} has no *DENSITY",
@@ -761,7 +762,8 @@ impl DeckReader {
                 continue;
             };
             let column = term.dof - 1;
-            let usable = |direction: usize| axes[direction][column].abs() >= 1e-5;
+            let usable =
+                |direction: usize| axes[direction][column].abs() >= SMALL_DEPENDENT_COEFFICIENT;
             let mut start = column;
             if index == 0 {
                 start = (0..3)
@@ -1021,9 +1023,9 @@ impl DeckReader {
     }
 
     fn read_node_file(&mut self, card: &Card) -> Result<()> {
-        let labels = file_labels(card, &["U", "RF"])?;
         // ccx noelfiles.f defaults to global axes; the setting belongs to each label.
-        let local = !global_param(card, true)?;
+        let (labels, global) = file_labels(card, &["U", "RF"])?;
+        let local = !global;
         let open = step_of(&mut self.open_step, card)?;
         if !std::mem::replace(&mut open.node_file_seen, true) {
             self.files.displacement = false;
@@ -1045,7 +1047,7 @@ impl DeckReader {
     }
 
     fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let labels = file_labels(card, &["S", "E", "ERR", "NOE"])?;
+        let (labels, _) = file_labels(card, &["S", "E", "ERR", "NOE"])?;
         let open = step_of(&mut self.open_step, card)?;
         if !std::mem::replace(&mut open.element_file_seen, true) {
             self.files.stress = false;
@@ -1135,31 +1137,7 @@ impl DeckReader {
             .cloned()
             .ok_or_else(|| data.error(format!("node set {field} is not defined")))
     }
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SetKind {
-    Node,
-    Element,
-}
-
-impl SetKind {
-    fn parameter(self) -> &'static str {
-        match self {
-            SetKind::Node => "NSET",
-            SetKind::Element => "ELSET",
-        }
-    }
-
-    fn noun(self) -> &'static str {
-        match self {
-            SetKind::Node => "node",
-            SetKind::Element => "element",
-        }
-    }
-}
-
-impl DeckReader {
     fn check_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
         let kind = self.model.elements[self.model.element_index[&id]].kind;
         if !(1..=kind.face_count()).contains(&face) {
@@ -1196,6 +1174,28 @@ impl DeckReader {
             .get(field)
             .cloned()
             .ok_or_else(|| data.error(format!("element set {field} is not defined")))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SetKind {
+    Node,
+    Element,
+}
+
+impl SetKind {
+    fn parameter(self) -> &'static str {
+        match self {
+            SetKind::Node => "NSET",
+            SetKind::Element => "ELSET",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            SetKind::Node => "node",
+            SetKind::Element => "element",
+        }
     }
 }
 
@@ -1271,7 +1271,7 @@ fn print_op_new_ignored(keyword: &str) {
     );
 }
 
-/// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`.
+/// One `node, dof, coefficient` triple of an `*EQUATION` line, starting at field `first`.
 fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<EquationTerm> {
     let dof = data.int(first + 1)?;
     if !(1..=3).contains(&dof) {
@@ -1284,9 +1284,11 @@ fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<Equation
     })
 }
 
-fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
+/// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`, and its
+/// `GLOBAL=` setting (default YES).
+fn file_labels(card: &Card, supported: &[&str]) -> Result<(Vec<String>, bool)> {
     card.check_params(&["GLOBAL"])?;
-    global_param(card, true)?;
+    let global = global_param(card, true)?;
     let mut labels = Vec::new();
     for data in &card.data {
         for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -1296,7 +1298,7 @@ fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
             labels.push(label.clone());
         }
     }
-    Ok(labels)
+    Ok((labels, global))
 }
 
 /// `GLOBAL=YES|NO`, or `default` without the parameter.

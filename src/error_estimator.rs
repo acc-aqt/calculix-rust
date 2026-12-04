@@ -1,5 +1,5 @@
 //! ccx's stress error estimator (errorestimator.f), written to the `.frd` ERROR block
-//! whenever `*EL FILE` requests S.
+//! whenever `*EL FILE` requests S or ERR (and NOE does not switch it off again).
 //!
 //! Per element, the spread of the dominant principal stress over the integration points,
 //! relative to its largest magnitude, is taken to the element's vertex nodes (maximum over
@@ -15,33 +15,24 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     let mut relative_spread = vec![0.0_f64; model.nodes.len()];
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
         let spread = principal_stress_spread(points.iter().map(|p| p.stress));
-        for &node in &element.nodes[..vertex_count(element.kind)] {
+        for &node in &element.nodes[..element.kind.vertex_count()] {
             relative_spread[node] = relative_spread[node].max(spread);
         }
     }
     let mut error = vec![0.0_f64; model.nodes.len()];
     for element in &model.elements {
-        for &node in &element.nodes[..vertex_count(element.kind)] {
+        for &node in &element.nodes[..element.kind.vertex_count()] {
             let estimate = error_percent(element.kind, relative_spread[node]);
             error[node] = error[node].max(estimate);
         }
     }
     for element in &model.elements {
         for (offset, [a, b]) in elements::midside_edges(element.kind).iter().enumerate() {
-            let midside = element.nodes[vertex_count(element.kind) + offset];
+            let midside = element.nodes[element.kind.vertex_count() + offset];
             error[midside] = 0.5 * (error[element.nodes[*a]] + error[element.nodes[*b]]);
         }
     }
     error
-}
-
-fn vertex_count(kind: ElementType) -> usize {
-    match kind {
-        ElementType::C3D8 | ElementType::C3D8R => 8,
-        ElementType::C3D4 | ElementType::C3D10 => 4,
-        ElementType::C3D6 | ElementType::C3D15 => 6,
-        ElementType::C3D20 | ElementType::C3D20R => 8,
-    }
 }
 
 /// Heuristic conversion of the relative spread into a stress error (%).

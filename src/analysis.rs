@@ -188,14 +188,16 @@ fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
     }
     for (&id, &acceleration) in &step.gravity {
         let element = &model.elements[model.element_index[&id]];
-        let material = &model.materials[element.material.expect("validated section")];
-        let density = material.density.expect("validated density");
+        let density = model
+            .material_of(element)
+            .density
+            .expect("validated density");
         let f = elements::body_forces(
             element.kind,
             &element_coords(model, element),
             acceleration.map(|a| density * a),
         )
-        .map_err(|e| Error::Model(format!("element {id}: {e}")))?;
+        .map_err(|e| element_error(element, e))?;
         scatter(&mut forces, element, &f);
     }
     Ok(forces)
@@ -219,8 +221,8 @@ fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
 
 /// Elasticity of the element's material in global axes (rotated by its orientation, if any).
 pub fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
-    let material = &model.materials[element.material.expect("validated section")];
-    let local = material::elasticity(&material.elastic.expect("validated elastic"));
+    let elastic = model.material_of(element).elastic;
+    let local = material::elasticity(&elastic.expect("validated elastic"));
     match element.orientation {
         Some(index) => material::rotate_to_global(&local, &model.orientations[index].axes),
         None => local,
@@ -234,8 +236,12 @@ fn element_error(element: &Element, message: String) -> Error {
 /// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material, else
 /// D1111 of the elasticity `d` in global axes.
 fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> f64 {
-    let material = &model.materials[element.material.expect("validated section")];
-    match material.elastic.as_ref().expect("validated elastic") {
+    match model
+        .material_of(element)
+        .elastic
+        .as_ref()
+        .expect("validated elastic")
+    {
         Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
         Elastic::Orthotropic(_) => d[0][0],
     }

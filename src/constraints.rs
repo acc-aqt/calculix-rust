@@ -190,7 +190,7 @@ struct SpcSet {
 }
 
 /// Coefficients below this are not eligible for the dependent side of a transformed SPC.
-const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
+pub const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
 /// Coefficients below this are dropped from a transformed SPC's equation.
 const NEGLIGIBLE_COEFFICIENT: f64 = 1e-30;
 

@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::material::Axes;
+
 pub type NodeId = usize;
 pub type ElementId = usize;
 
@@ -41,6 +43,16 @@ impl ElementType {
             ElementType::C3D6 => 6,
             ElementType::C3D15 => 15,
             ElementType::C3D20 | ElementType::C3D20R => 20,
+        }
+    }
+
+    /// Number of corner (vertex) nodes; they come first in the node list.
+    pub fn vertex_count(self) -> usize {
+        match self {
+            ElementType::C3D8 | ElementType::C3D8R => 8,
+            ElementType::C3D4 | ElementType::C3D10 => 4,
+            ElementType::C3D6 | ElementType::C3D15 => 6,
+            ElementType::C3D20 | ElementType::C3D20R => 8,
         }
     }
 
@@ -95,7 +107,7 @@ pub struct Material {
 #[derive(Debug, Clone)]
 pub struct Orientation {
     pub name: String,
-    pub axes: [[f64; 3]; 3],
+    pub axes: Axes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +129,7 @@ pub struct Transform {
 impl Transform {
     /// Columns are the local unit vectors e1, e2, e3 in global coordinates at `point`
     /// (ccx transformatrix.f).
-    pub fn axes_at(&self, point: [f64; 3]) -> [[f64; 3]; 3] {
+    pub fn axes_at(&self, point: [f64; 3]) -> Axes {
         match self.kind {
             TransformKind::Rectangular => {
                 crate::material::rectangular_axes(self.a, self.b).expect("validated transform")
@@ -178,19 +190,24 @@ impl Model {
     }
 
     /// Local axes of a node with a `*TRANSFORM` (columns e1, e2, e3 in global coordinates).
-    pub fn local_axes(&self, id: NodeId) -> Option<[[f64; 3]; 3]> {
+    pub fn local_axes(&self, id: NodeId) -> Option<Axes> {
         let transform = &self.transforms[*self.node_transforms.get(&id)?];
         Some(transform.axes_at(self.node(id).unwrap_or_default()))
+    }
+
+    /// The material assigned to `element` by its `*SOLID SECTION` (checked by the reader).
+    pub fn material_of(&self, element: &Element) -> &Material {
+        &self.materials[element.material.expect("validated section")]
     }
 }
 
 /// Global components of `axes`·local (local vector given in the axes' coordinates).
-pub fn to_global(axes: &[[f64; 3]; 3], local: [f64; 3]) -> [f64; 3] {
+pub fn to_global(axes: &Axes, local: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| (0..3).map(|j| axes[i][j] * local[j]).sum())
 }
 
 /// Components of the global vector `global` along the columns of `axes`.
-pub fn to_local(axes: &[[f64; 3]; 3], global: [f64; 3]) -> [f64; 3] {
+pub fn to_local(axes: &Axes, global: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|j| (0..3).map(|i| axes[i][j] * global[i]).sum())
 }
 

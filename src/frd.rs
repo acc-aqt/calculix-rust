@@ -65,14 +65,7 @@ impl FrdWriter {
         }
         if files.stress_error {
             let error = error_estimator::stress_error(model, result);
-            self.write_block_header(step_number, time);
-            let out = &mut self.out;
-            writeln!(out, " -4  ERROR       1    1").unwrap();
-            writeln!(out, " -5  STR(%)      1    1    0    0").unwrap();
-            for &node in &self.used_nodes {
-                writeln!(out, " -1{node:>10}{}", e12_5_columns(&[error[node]])).unwrap();
-            }
-            writeln!(out, " -3").unwrap();
+            self.write_error_block(step_number, time, &error);
         }
     }
 
@@ -195,9 +188,7 @@ impl FrdWriter {
         }
         writeln!(out, " -3").unwrap();
     }
-}
 
-impl FrdWriter {
     /// STRESS (`SXX..SZX`) or TOSTRAIN (`EXX..EZX`) block; tensors are given in the
     /// internal order xx, yy, zz, xy, xz, yz and written as xx, yy, zz, xy, yz, zx.
     fn write_tensor_block(
@@ -240,10 +231,20 @@ impl FrdWriter {
         }
         writeln!(out, " -3").unwrap();
     }
+
+    /// ERROR block (`STR(%)`): the estimated stress error per node.
+    fn write_error_block(&mut self, step_number: usize, time: f64, error: &[f64]) {
+        self.write_block_header(step_number, time);
+        let out = &mut self.out;
+        writeln!(out, " -4  ERROR       1    1").unwrap();
+        writeln!(out, " -5  STR(%)      1    1    0    0").unwrap();
+        for &node in &self.used_nodes {
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&[error[node]])).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
 }
 
-/// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
-/// a node gets the plain mean over the elements containing it. Indexed by node id.
 /// Nodal vectors as written: global, or with `local` (`GLOBAL=NO`) transformed nodes in their
 /// local axes (frdvector.c).
 fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]> {
@@ -259,6 +260,8 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
         .collect()
 }
 
+/// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
+/// a node gets the plain mean over the elements containing it. Indexed by node id.
 fn nodal_average(
     model: &Model,
     result: &StepResult,

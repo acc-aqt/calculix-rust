@@ -151,8 +151,8 @@ fn scaled(entry: &Entry, amplitudes: &Amplitudes, step_time: f64, total_time: f6
     }
 }
 
-/// Every load/BC table of the deck. A new load kind (e.g. `*DLOAD`) adds a table here and
-/// to `begin_step`/`freeze_step_amplitudes`.
+/// Every load/BC table of the deck. A new load kind adds a table here and to
+/// `begin_step`/`freeze_step_amplitudes`.
 #[derive(Debug, Clone)]
 pub struct LoadDatabase {
     pub boundaries: LoadTable<(NodeId, Dof)>,

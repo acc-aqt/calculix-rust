@@ -2,9 +2,11 @@
 //! recursive coordinate bisection.
 //!
 //! Unknowns with identical sparsity (the displacement DOFs of one node) are merged into
-//! supervariables first. The supervariable graph is then split recursively at the median
-//! of its longest coordinate extent; the vertices of the upper half that touch the lower
-//! half form the separator, which is eliminated after both halves. On 3D solid meshes
+//! supervariables first. The supervariable graph is then split recursively along its
+//! longest coordinate extent: of 5 candidate cuts (at 40, 45, 50, 55 and 60 % of the
+//! sorted vertices) the one with the smallest separator wins. The vertices of the upper
+//! half that touch the lower half form the separator, which is eliminated after both
+//! halves. On 3D solid meshes
 //! this gives far less fill than minimum degree (AMD). The ordering only affects fill and
 //! speed, never the solution, so an occasional hash collision in the supervariable
 //! detection is harmless.

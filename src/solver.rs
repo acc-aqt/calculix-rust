@@ -106,7 +106,7 @@ pub trait LinearSolver {
     ) -> Result<Vec<f64>, SolverError>;
 }
 
-/// Sparse LLᵀ with AMD ordering. The matrix is Jacobi-scaled to unit diagonal first, so a
+/// Sparse LLᵀ with nested-dissection ordering (ordering.rs). The matrix is Jacobi-scaled to unit diagonal first, so a
 /// pivot below `PIVOT_TOLERANCE` means a (numerically) singular system.
 pub struct FaerCholesky {
     par: Par,
