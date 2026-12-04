@@ -1,0 +1,202 @@
+"""Analytical benchmarks: each turns (element type, refinement level) into a deck and reads the
+compared quantities back from the solver output.
+
+A benchmark only provides geometry/loads (`deck`), the extracted quantities (`extract`) and
+their exact values (`exact`); refinement, running both solvers, error/rate evaluation and CSV
+output live in accuracy.py. To add one (#17 Lamé, #18 NAFEMS): subclass `Benchmark`, set
+`name`, `quantities` (name -> 'displacement' | 'stress', which selects the expected rate) and
+register it in `BENCHMARKS`.
+
+Both benchmarks here prescribe the exact elasticity solution on the supported face instead of
+clamping it, so the FE problem converges to the closed-form solution itself and the error has
+no boundary-layer component that the formula does not describe.
+"""
+from dataclasses import dataclass
+
+import mesh as meshing
+import outputs
+from loads import traction_forces
+
+LINEAR_LEVELS = [2, 4, 8, 16]
+QUADRATIC_LEVELS = [1, 2, 4, 8]
+# One C3D20R through the thickness has a zero-energy (hourglass) mode under 2x2x2 integration.
+C3D20R_LEVELS = [2, 4, 8]
+
+
+@dataclass
+class Case:
+    benchmark: str
+    kind: str
+    level: int
+    h: float  # characteristic element size
+    dof: int
+    deck: str
+    probes: dict  # what extract() needs (node ids)
+
+    @property
+    def name(self):
+        return f"{self.benchmark}_{self.kind.lower()}_n{self.level}"
+
+
+class Benchmark:
+    name = ""
+    quantities = {}
+
+    def levels(self, kind):
+        if kind == "C3D20R":
+            return C3D20R_LEVELS
+        return QUADRATIC_LEVELS if kind in meshing.QUADRATIC else LINEAR_LEVELS
+
+    def case(self, kind, level):
+        raise NotImplementedError
+
+    def extract(self, case, dat, frd):
+        raise NotImplementedError
+
+    def exact(self):
+        raise NotImplementedError
+
+
+def _material(E, nu, density=None):
+    lines = ["*MATERIAL,NAME=MAT", "*ELASTIC", f"{E:.12g},{nu:.12g}"]
+    if density is not None:
+        lines += ["*DENSITY", f"{density:.12g}"]
+    return lines + ["*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"]
+
+
+def _nset(name, ids):
+    return [f"*NSET,NSET={name}"] + meshing.id_lines(sorted(ids))
+
+
+def _close(a, b):
+    return abs(a - b) < 1e-9
+
+
+class Cantilever(Benchmark):
+    """Timoshenko cantilever under a parabolic end shear (resultant P along +y).
+
+    Beam x in [0, L], y in [-H/2, H/2], z in [0, B], nu = 0. With nu = 0 the 3D Saint-Venant
+    flexure solution is the plane-stress Timoshenko-Goodier one, independent of z:
+      sxx = -P (L - x) y / I,  txy = P (c^2 - y^2) / (2 I),  c = H/2, I = B H^3 / 12,
+      u = -P (L x - x^2/2) y / (E I) + P (c^2 y - y^3/3) / (2 I G) - y P / (kappa G A),
+      v = P (L x^2/2 - x^3/6) / (E I) + x P / (kappa G A),  w = 0,  kappa = 5/6.
+    The root face (x = 0) gets the exact u, v, w; the end face the consistent nodal loads of
+    the parabolic shear. The root rotation is fixed in the Timoshenko sense (zero mean
+    rotation of the cross section), so the tip deflection is exactly the Timoshenko formula
+      v(L) = P L^3 / (3 E I) + P L / (kappa G A).
+    Root stress: sxx extracted at the top fibre of the root (x = 0, y = +c) from the .frd
+    nodal stress (ccx extrapolates integration-point stress to the nodes and averages),
+    exact -P L c / I. This is the value an analyst reads; it converges one order slower than
+    the displacement.
+    """
+    name = "cantilever"
+    quantities = {"tip_deflection": "displacement", "root_stress": "stress"}
+    L, H, B = 5.0, 1.0, 1.0
+    E, P = 210000.0, 100.0
+    KAPPA = 5.0 / 6.0
+
+    @property
+    def I(self):
+        return self.B * self.H ** 3 / 12
+
+    @property
+    def G(self):
+        return self.E / 2
+
+    def root_ux(self, y):
+        c, P, I, G = self.H / 2, self.P, self.I, self.G
+        return P * (c * c * y - y ** 3 / 3) / (2 * I * G) - y * P / (self.KAPPA * G * self.H * self.B)
+
+    def exact(self):
+        tip = self.P * self.L ** 3 / (3 * self.E * self.I) + self.P * self.L / (self.KAPPA * self.G * self.H * self.B)
+        return {"tip_deflection": tip, "root_stress": -self.P * self.L * (self.H / 2) / self.I}
+
+    def case(self, kind, level):
+        L, H, B = self.L, self.H, self.B
+        m = meshing.block(kind, (5 * level, level, level), (L, H, B), origin=(0.0, -H / 2, 0.0))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        tip_line = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, 0))
+        top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
+        c = H / 2
+        loads = traction_forces(m, m.faces_where(lambda x, y, z: _close(x, L)),
+                                lambda x, y, z: (0.0, self.P * (c * c - y * y) / (2 * self.I), 0.0))
+        lines = [f"** Timoshenko cantilever, {kind}, level {level}: exact root displacement, "
+                 f"parabolic end shear P={self.P:g}"]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
+        lines += _material(self.E, 0.0)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY"]
+        for n in sorted(root):
+            lines.append(f"{n},1,1,{self.root_ux(m.nodes[n][1]):.12g}")
+            lines += [f"{n},2,2,0.", f"{n},3,3,0."]
+        lines.append("*CLOAD")
+        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
+        lines += ["*NODE PRINT,NSET=TIPLINE", "U", "*NODE PRINT,NSET=ROOT,TOTALS=ONLY", "RF",
+                  "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines),
+                    {"top_root": top_root})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top_root"]
+        return {"tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
+                "root_stress": sum(stress[n][0] for n in top) / len(top)}
+
+
+class GravityBar(Benchmark):
+    """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
+
+    Bar x in [0, L], y, z in [-A/2, A/2]. Exact solution (uniaxial stress, any nu):
+      sxx = rho g x,  u = rho g (x^2 - L^2 + nu (y^2 + z^2)) / (2E),
+      v = -nu rho g x y / E,  w = -nu rho g x z / E.
+    The x = L face gets the exact u, v, w (so the lateral contraction is not restrained);
+    the rest is free. Quantities: axial displacement of the free-end corner (0, -A/2, -A/2)
+    (a face centre is not a node of every mesh), exact -rho g (L^2 - nu A^2 / 2) / 2E, and
+    the mean .frd nodal sxx over the supported face, exact rho g L (uniform over the
+    section; a single corner node of a tet mesh sees 1 to 6 elements, which makes its
+    value erratic). Quadratic
+    elements contain the exact (quadratic) displacement field, so they reproduce it to
+    print precision on every mesh.
+    """
+    name = "gravity_bar"
+    quantities = {"tip_displacement": "displacement", "support_stress": "stress"}
+    L, A = 4.0, 1.0
+    E, NU, RHO, G = 210000.0, 0.3, 7.85e-3, 9810.0
+
+    def exact(self):
+        rg = self.RHO * self.G
+        tip = -rg * (self.L ** 2 - self.NU * self.A ** 2 / 2) / (2 * self.E)
+        return {"tip_displacement": tip, "support_stress": rg * self.L}
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        m = meshing.block(kind, (4 * level, level, level), (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        support = m.nodes_where(lambda x, y, z: _close(x, L))
+        tip = m.node_at((0.0, -A / 2, -A / 2))
+
+        rg, E, nu = self.RHO * self.G, self.E, self.NU
+        lines = [f"** Bar under self-weight, {kind}, level {level}: exact displacement on x=L"]
+        lines += m.inp_lines()
+        lines += _nset("SUPPORT", support) + _nset("TIP", [tip])
+        lines += _material(E, nu, self.RHO)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY"]
+        for n in sorted(support):
+            _, y, z = m.nodes[n]
+            lines.append(f"{n},1,1,{rg * nu * (y * y + z * z) / (2 * E):.12g}")
+            lines.append(f"{n},2,2,{-nu * rg * L * y / E:.12g}")
+            lines.append(f"{n},3,3,{-nu * rg * L * z / E:.12g}")
+        lines += ["*DLOAD", f"EALL,GRAV,{self.G:.12g},-1.,0.,0.",
+                  "*NODE PRINT,NSET=TIP", "U", "*NODE PRINT,NSET=SUPPORT,TOTALS=ONLY", "RF",
+                  "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, A / level, m.dof, "\n".join(lines), {"support": support})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIP")
+        stress = outputs.frd_field(frd, "STRESS")
+        support = case.probes["support"]
+        return {"tip_displacement": tip.rows[0][0],
+                "support_stress": sum(stress[n][0] for n in support) / len(support)}
+
+
+BENCHMARKS = {b.name: b for b in (Cantilever(), GravityBar())}
