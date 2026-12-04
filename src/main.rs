@@ -36,7 +36,7 @@ fn main() -> ExitCode {
 fn run(args: Vec<String>) -> Result<()> {
     let (check_only, job) = parse_args(&args)?;
     let input_path = format!("{job}.inp");
-    let deck = input::read_deck(&input_path)?;
+    let mut deck = input::read_deck(&input_path)?;
     if check_only {
         println!(" {input_path}: all keywords, parameters and element types are supported");
         return Ok(());
@@ -45,9 +45,13 @@ fn run(args: Vec<String>) -> Result<()> {
     let mut dat = String::new();
     let mut frd = frd::FrdWriter::new(&deck.model, &deck.heading);
     let mut total_time = 0.0;
-    for (index, step) in deck.steps.iter().enumerate() {
+    let mut fixed = analysis::FixedDisplacements::default();
+    for (index, step) in deck.steps.iter_mut().enumerate() {
         println!(" STEP {:>12}\n\n Static analysis was selected\n", index + 1);
+        fixed.apply(step);
+        let step = &*step;
         let result = analysis::solve_static_step(&deck.model, step, &FaerCholesky)?;
+        fixed.finish_step(&result.displacements);
         total_time += step.time_period;
         dat::write_step(&mut dat, &deck.model, index + 1, total_time, step, &result);
         frd.write_step(&deck.model, index + 1, total_time, step, &result);

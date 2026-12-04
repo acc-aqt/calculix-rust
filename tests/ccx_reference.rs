@@ -198,6 +198,11 @@ fn frd_requests_persist_across_steps_and_blocks_are_numbered_per_file_like_ccx()
 }
 
 #[test]
+fn boundary_fixed_holds_the_previous_step_displacement_like_ccx() {
+    common::assert_deck_matches_ccx("boundary_fixed");
+}
+
+#[test]
 fn el_file_err_and_noe_control_the_error_block_like_ccx() {
     common::assert_deck_matches_ccx("el_file_error_estimator");
 }

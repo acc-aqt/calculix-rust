@@ -6,6 +6,8 @@
 mod cards;
 mod loads;
 
+use std::collections::BTreeMap;
+
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
@@ -123,6 +125,9 @@ struct DeckReader {
     /// `.frd` requests; the first `*NODE FILE` (`*EL FILE`) of a step replaces the node
     /// (element) requests, otherwise they carry over.
     files: FileRequests,
+    /// `*BOUNDARY,FIXED` DOFs currently defined, with the number of steps finished when they
+    /// were defined: their value is the displacement at the end of that step (0: zero).
+    fixed_boundaries: BTreeMap<(NodeId, Dof), usize>,
     /// Sum of the periods of the finished steps.
     total_time: f64,
     steps: Vec<Step>,
@@ -611,9 +616,15 @@ impl DeckReader {
     }
 
     fn read_boundary(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
+        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
+        // previous step (vold), ignoring any value on the data line.
+        let fixed = card.params.iter().any(|p| p.name == "FIXED");
+        if fixed && amplitude.is_some() {
+            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
+        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -628,8 +639,13 @@ impl DeckReader {
                     "unsupported degree of freedom range {first}..{last}"
                 )));
             }
-            let value = data.real(3)?;
+            let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
+                if fixed && self.model.node_transforms.contains_key(&node) {
+                    return Err(data.error(format!(
+                        "FIXED on node {node} with a *TRANSFORM is not supported"
+                    )));
+                }
                 for dof in first..=last {
                     definitions.push(((node, dof as Dof), value));
                 }
@@ -639,6 +655,7 @@ impl DeckReader {
         if table.register_card() {
             if op_new {
                 table.clear();
+                self.fixed_boundaries.clear();
             }
         } else if op_new {
             print_op_new_ignored("*BOUNDARY");
@@ -647,6 +664,11 @@ impl DeckReader {
             table
                 .define(key, value, amplitude.clone())
                 .map_err(|e| card.error(e))?;
+            if fixed {
+                self.fixed_boundaries.insert(key, self.steps.len());
+            } else {
+                self.fixed_boundaries.remove(&key);
+            }
         }
         Ok(())
     }
@@ -826,9 +848,15 @@ impl DeckReader {
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
+        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
+        // previous step (vold), ignoring any value on the data line.
+        let fixed = card.params.iter().any(|p| p.name == "FIXED");
+        if fixed && amplitude.is_some() {
+            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
+        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -857,9 +885,15 @@ impl DeckReader {
     }
 
     fn read_dload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
+        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
+        // previous step (vold), ignoring any value on the data line.
+        let fixed = card.params.iter().any(|p| p.name == "FIXED");
+        if fixed && amplitude.is_some() {
+            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
+        }
         let mut pressures = Vec::new();
         let mut gravity = Vec::new();
         for data in &card.data {
@@ -1059,6 +1093,7 @@ impl DeckReader {
                 step_time,
                 end_time,
             ),
+            fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads.concentrated_loads.values_at_step_end(
                 &self.amplitudes,
                 step_time,

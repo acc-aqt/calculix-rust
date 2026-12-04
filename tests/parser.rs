@@ -186,9 +186,8 @@ fn equation_with_a_node_set_as_first_term_repeats_it_for_every_node_like_ccx() {
 
 #[test]
 fn elastic_type_values_match_by_ccx_prefix() {
-    let text =
-        std::fs::read_to_string(common::repo_path("tests/decks/c3d8_ortho_orientation.inp"))
-            .unwrap();
+    let text = std::fs::read_to_string(common::repo_path("tests/decks/c3d8_ortho_orientation.inp"))
+        .unwrap();
     let ortho = common::run_deck("ortho", &text);
     let run = common::run_deck(
         "orthotropic",
