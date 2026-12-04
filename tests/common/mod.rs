@@ -71,8 +71,20 @@ pub fn run_deck_with_files(job: &str, deck: &str, files: &[(&str, &str)]) -> Job
     run_in(dir, job)
 }
 
+/// Writes `deck` as `<job>.inp` into a fresh temp dir and runs `ccx-rs <extra_args> -i <job>`.
+pub fn run_deck_with_args(job: &str, deck: &str, extra_args: &[&str]) -> JobRun {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    std::fs::write(dir.path().join(format!("{job}.inp")), deck).expect("write deck");
+    run_with_args(dir, job, extra_args)
+}
+
 fn run_in(dir: tempfile::TempDir, job: &str) -> JobRun {
+    run_with_args(dir, job, &[])
+}
+
+fn run_with_args(dir: tempfile::TempDir, job: &str, extra_args: &[&str]) -> JobRun {
     let output = Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
+        .args(extra_args)
         .args(["-i", job])
         .current_dir(dir.path())
         .output()
@@ -115,23 +127,46 @@ fn copy_dir(from: &Path, to: &Path) {
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
 /// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
 pub fn assert_deck_matches_ccx(name: &str) {
-    let reference_text = std::fs::read_to_string(repo_path(&format!("tests/reference/{name}.dat")))
-        .expect("read reference .dat (regenerate with scripts/regenerate_references.py)");
-    let reference = dat::parse(&reference_text).expect("reference .dat is malformed");
     let run = run_stored_deck(name);
-    assert!(
-        run.succeeded(),
-        "ccx-rs failed ({:?}):\n{}",
-        run.exit_code,
-        run.stderr
-    );
-    if let Err(e) = dat::compare(&run.dat(), &reference) {
-        panic!("{name}: .dat differs from ccx 2.24 reference: {e}");
+    if let Err(e) = compare_with_reference(&run, &repo_path("tests/reference")) {
+        panic!("{name}: {e}");
     }
-    let reference_frd = std::fs::read_to_string(repo_path(&format!("tests/reference/{name}.frd")))
-        .expect("read reference .frd (regenerate with scripts/regenerate_references.py)");
-    let reference_frd = frd::parse(&reference_frd).expect("reference .frd is malformed");
-    if let Err(e) = frd::compare(&run.frd(), &reference_frd) {
-        panic!("{name}: .frd differs from ccx 2.24 reference: {e}");
+}
+
+/// Checks that `run` succeeded and that its .dat and .frd pass the accuracy gate against
+/// `<reference_dir>/<job>.{dat,frd}` (ccx 2.24 output).
+pub fn compare_with_reference(run: &JobRun, reference_dir: &Path) -> Result<(), String> {
+    if !run.succeeded() {
+        let first = run.stderr.lines().next().unwrap_or("").to_string();
+        return Err(format!("ccx-rs failed ({:?}): {first}", run.exit_code));
     }
+    let read = |suffix: &str| {
+        let path = reference_dir.join(format!("{}.{suffix}", run.job));
+        std::fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "cannot read reference {} (regenerate it): {e}",
+                path.display()
+            )
+        })
+    };
+    let read_output = |suffix: &str| {
+        let path = run.dir.path().join(format!("{}.{suffix}", run.job));
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read ccx-rs {suffix}: {e}"))
+    };
+    let reference = dat::parse(&read("dat")?).map_err(|e| format!("reference .dat: {e}"))?;
+    let actual = dat::parse(&read_output("dat")?).map_err(|e| format!("ccx-rs .dat: {e}"))?;
+    dat::compare(&actual, &reference)
+        .map_err(|e| format!(".dat differs from ccx 2.24 reference: {e}"))?;
+    let reference = frd::parse(&read("frd")?).map_err(|e| format!("reference .frd: {e}"))?;
+    let actual = frd::parse(&read_output("frd")?).map_err(|e| format!("ccx-rs .frd: {e}"))?;
+    frd::compare(&actual, &reference)
+        .map_err(|e| format!(".frd differs from ccx 2.24 reference: {e}"))
+}
+
+/// Runs the job dir `tests/suite/decks/<name>/` (deck plus include files, copied unmodified)
+/// in a temp dir.
+pub fn run_suite_deck(name: &str) -> JobRun {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    copy_dir(&repo_path(&format!("tests/suite/decks/{name}")), dir.path());
+    run_in(dir, name)
 }

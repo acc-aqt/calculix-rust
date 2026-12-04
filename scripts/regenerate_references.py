@@ -25,6 +25,8 @@ DECKS = REPO / "tests" / "decks"
 REFERENCE = REPO / "tests" / "reference"
 DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
 EXPECTED_VERSION = "2.24"
+# .frd header lines that change on every ccx run (run stamps, not results).
+RUN_STAMP_PREFIXES = ("    1UDATE", "    1UTIME", "    1UCOMPILETIME", "    1UHOST")
 
 
 def ccx_version(ccx: str) -> str:
@@ -33,6 +35,19 @@ def ccx_version(ccx: str) -> str:
     if not match:
         sys.exit(f"cannot determine ccx version from: {out!r}")
     return match.group(1)
+
+
+def without_run_stamps(text: str) -> list[str]:
+    return [line for line in text.split("\n") if not line.startswith(RUN_STAMP_PREFIXES)]
+
+
+def store_reference(output: Path, reference: Path) -> None:
+    """Copies `output` to `reference` unless they differ only in run-stamp header lines, so
+    re-running ccx leaves unchanged references untouched in git."""
+    new = output.read_text(errors="replace")
+    if reference.is_file() and without_run_stamps(reference.read_text(errors="replace")) == without_run_stamps(new):
+        return
+    shutil.copy(output, reference)
 
 
 def run_deck(ccx: str, deck: Path) -> None:
@@ -46,7 +61,7 @@ def run_deck(ccx: str, deck: Path) -> None:
         if result.returncode != 0:
             sys.exit(f"ccx failed on {deck.name} (exit {result.returncode}):\n{result.stdout}")
         for suffix in (".dat", ".frd"):
-            shutil.copy(Path(tmp) / f"{deck.stem}{suffix}", REFERENCE / f"{deck.stem}{suffix}")
+            store_reference(Path(tmp) / f"{deck.stem}{suffix}", REFERENCE / f"{deck.stem}{suffix}")
 
 
 def main() -> None:
