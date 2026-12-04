@@ -104,6 +104,23 @@ DIFFERENCES = [
      "COMPILETIME is blank; comparisons skip these lines."),
 ]
 
+# Where the CalculiX development source (the formulation reference) and the ccx 2.24 binary
+# (the output reference) differ. ccx-rs is judged against 2.24 output.
+DEV_DIFFERENCES = [
+    ("Reference outputs", "the test suite's *.dat.ref / *.frd.ref files come from the "
+     "development branch. They are not used: every reference (tests/reference, "
+     "tests/suite/reference, the benchmark runs) is regenerated with the ccx 2.24 binary."),
+    (".frd VERSION header", "the development source (frd.c) writes \"1UVERSION Version "
+     "DEVELOPMENT\"; the 2.24 binary writes \"Version 2.24\" on a shorter (65-character) line. "
+     "ccx-rs writes \"ccx-rs x.y.z\" (see Run stamps below); the comparison skips the line."),
+    ("C3D8R / C3D20R in the .frd", "ccx 2.24 writes C3D8R and C3D20R as ordinary frd type-1 / "
+     "type-4 elements with their own nodes, without expanding them into other element "
+     "representations. ccx-rs follows the 2.24 binary (verified on the element-type decks), not "
+     "the development source."),
+    ("Empty sets with a section", "test deck opt2 gives a *SOLID SECTION to empty *ELSETs: "
+     "the development source errors (\"set not defined\"), ccx 2.24 runs with section-less "
+     "elements. ccx-rs follows the development source and rejects the deck (see below)."),
+]
 
 # ---------------------------------------------------------------- inputs
 
@@ -333,6 +350,48 @@ def plot_convergence(benchmark, rows, path):
     save(fig, path)
 
 
+def plot_accuracy_delta(rows, path):
+    """ccx-rs vs ccx gate ratio per benchmark and mesh level (worst over the run's blocks)."""
+    benchmarks = list(dict.fromkeys(r["benchmark"] for r in rows))
+    cols = min(len(benchmarks), 3)
+    grid_rows = math.ceil(len(benchmarks) / cols)
+    floor = 1e-10
+    fig, axes = new_figure(grid_rows, cols, 9, 2.6 * grid_rows + 1.1,
+                           "ccx-rs vs ccx 2.24: gate ratio per mesh level",
+                           "worst max|a-b| / allowed difference over all output blocks of a run; "
+                           f"<= 1 passes; identical outputs (0) drawn at {floor:g}")
+    for index, benchmark in enumerate(benchmarks):
+        ax = axes[index // cols][index % cols]
+        style_axes(ax, benchmark)
+        ax.axhline(1.0, color=INK_2, linewidth=1, linestyle="--")
+        for element, (colour, marker) in ELEMENT_STYLE.items():
+            worst = {}
+            for r in rows:
+                if r["benchmark"] == benchmark and r["element"] == element:
+                    level = int(r["level"])
+                    worst[level] = max(worst.get(level, 0.0), float(r["gate_ratio"]))
+            if worst:
+                levels = sorted(worst)
+                series_line(ax, levels, [max(worst[lv], floor) for lv in levels], colour,
+                            marker, element)
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        ax.set_ylim(floor / 3, 3.0)
+        ax.set_xlabel("mesh level")
+        ax.set_ylabel("gate ratio")
+    for index in range(len(benchmarks), grid_rows * cols):
+        axes[index // cols][index % cols].set_visible(False)
+    handles, labels = {}, {}
+    for ax in fig.axes:
+        for handle, label in zip(*ax.get_legend_handles_labels()):
+            handles.setdefault(label, handle)
+    fig.legend(list(handles.values()), list(handles), ncol=8, fontsize=7.5, frameon=False,
+               labelcolor=INK, loc="upper left", bbox_to_anchor=(0.0, 1 - 0.62 / fig.get_figheight()))
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.95 / fig.get_figheight()))
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
 def perf_series(perf, solver, threads, kind, value):
     points = sorted((int(r["dofs"]), number(r[value])) for r in perf
                     if r["source"] == "sweep" and r["solver"] == solver and int(r["threads"]) == threads
@@ -453,12 +512,23 @@ def accuracy_section(rows, summary, plots):
     return out
 
 
-def agreement_section(rows, summary, suite):
+def agreement_section(rows, summary, suite, plots):
     out = ["## Agreement between ccx-rs and ccx 2.24", "",
-           "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12 (plus one "
-           "unit in the last printed .frd digit), with identical block structure. Gate ratio = "
-           "worst max|a-b| / allowed difference over all blocks of a run: <= 1 passes, 0 = "
-           "identical.", ""]
+           "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12, with "
+           "identical block structure. Gate ratio = worst max|a-b| / allowed difference over all "
+           "blocks of a run: <= 1 passes, 0 = identical. Two decisions refine the spec gate "
+           "(both maintainer-approved during v1):", "",
+           "- **.frd last printed digit**: the .frd prints values as %12.5E, i.e. 6 significant "
+           "digits, so two results that agree to 1e-9 can still print one unit apart in the last "
+           "digit, and a pure 1e-6 relative gate is unattainable there. The .frd gate therefore "
+           "adds one unit in the last printed digit of the larger value to the allowed "
+           "difference. The .dat (7 digits, %13.6E) uses the plain gate.",
+           "- **TOTALS against the set's RF scale**: a *NODE PRINT TOTALS=YES row sums the "
+           "reaction forces of a set. Over a set that mixes free and supported nodes the total "
+           "cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The "
+           "total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same "
+           "set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps "
+           "the plain gate.", ""]
     by_benchmark = {}
     for s in summary:
         by_benchmark.setdefault(s["benchmark"], []).append(s)
@@ -473,7 +543,9 @@ def agreement_section(rows, summary, suite):
     out.append(table(["benchmark", "decks", "max gate ratio", "max error difference ccx-rs vs ccx",
                       "all within gate"], body))
     out += ["", f"Largest benchmark gate ratio: {worst['gate_ratio']} ({worst['benchmark']} "
-            f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF)."]
+            f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF).", ""]
+    plot_accuracy_delta(rows, plots / "accuracy_delta.png")
+    out += [figure_link(plots, "accuracy_delta.png", "ccx-rs vs ccx gate ratio per mesh level")]
     if suite:
         worst = max(suite, key=lambda r: number(r["gate_ratio"]) or 0.0)
         passing = sum(1 for r in suite if r["status"] == "pass")
@@ -516,6 +588,17 @@ def cell(perf, case, solver, threads, column):
     return ""
 
 
+def time_with_spread(perf, case, solver, threads):
+    """`median [min-max]` seconds of the timed runs, `-` if not timed."""
+    values = [number(cell(perf, case, solver, threads, c)) for c in ("median_s", "min_s", "max_s")]
+    if values[0] is None:
+        return "-"
+    if None in values:
+        return seconds(values[0])
+    median_s, low, high = values
+    return f"{seconds(median_s)} [{seconds(low)}-{seconds(high)}]"
+
+
 def ratio_text(ccx, rs):
     return "-" if ccx is None or rs is None else f"{ccx / rs:.2f}"
 
@@ -540,10 +623,22 @@ def performance_section(perf, plots):
            "steel box clamped at x=0 under gravity (bench/sweep.py); real decks = bench/decks. Every "
            "configuration is first run once and its results checked against the ccx 1-thread "
            "reference with the accuracy gate; only verified configurations are timed: hyperfine, "
-           "that first run as warm-up, then 5 runs. Times are medians in seconds (min-max spread "
-           "in perf.csv). Threads: OMP_NUM_THREADS for both solvers "
+           "that first run as warm-up, then 5 runs. Times are `median [min-max]` in seconds over "
+           "the timed runs (every run in perf.csv). Threads: OMP_NUM_THREADS for both solvers "
            f"({', '.join(map(str, threads))}). Peak memory = maximum resident set size of the "
-           "verification run.", ""]
+           "verification run.", "",
+           "Scope: the size sweep covers C3D10 and C3D20R, the element types ticket #19 asks to "
+           "time. The other six types (C3D4, C3D6, C3D8, C3D8R, C3D15, C3D20) are covered by the "
+           "accuracy benchmarks and the test suite above but not timed. 1M DOF was not run: the "
+           "sparse factor alone would exceed this machine's memory (see the soft performance "
+           "goal).", "",
+           "Real decks: the NAFEMS LE10 fine meshes (C3D20 and C3D20R) from the calculix-models "
+           "project, with only *EL PRINT S, COORD reduced to S. Those meshes are mapped, not "
+           "unstructured. No other calculix-models deck is within v1 scope (`ccx-rs --check`): "
+           "the I-beam and tube benchmarks (also mapped meshes) use *COUPLING / *DISTRIBUTING "
+           "COUPLING, the lens-cap studies use *HYPERELASTIC (their mesh include files have no "
+           "step), and the tennis-impact studies use *SPRING. So no unstructured real deck could "
+           "be timed.", ""]
     header = ["case", "DOF"]
     for t in threads:
         header += [f"ccx {t}t", f"ccx-rs {t}t", f"speed-up {t}t"]
@@ -553,7 +648,8 @@ def performance_section(perf, plots):
         line = [r["case"], f"{int(r['dofs']):,}"]
         for t in threads:
             ccx, rs = median(perf, r["case"], "ccx", t), median(perf, r["case"], "ccx-rs", t)
-            line += [seconds(ccx), seconds(rs), ratio_text(ccx, rs)]
+            line += [time_with_spread(perf, r["case"], "ccx", t),
+                     time_with_spread(perf, r["case"], "ccx-rs", t), ratio_text(ccx, rs)]
         line += [cell(perf, r["case"], "ccx", 1, "peak_rss_mb"), cell(perf, r["case"], "ccx-rs", 1, "peak_rss_mb")]
         body.append(line)
     out += [table(header, body), "", "Speed-up = ccx time / ccx-rs time at the same thread count.", ""]
@@ -669,7 +765,11 @@ def soft_goal_section(perf):
 
 
 def differences_section():
-    out = ["## Deliberate behavioural differences from ccx 2.24", ""]
+    out = ["## CalculiX development source vs ccx 2.24", "",
+           "ccx-rs follows the development source for formulations and is judged against ccx "
+           "2.24 output. Where the two differ:", ""]
+    out += [f"- **{title}**: {text}" for title, text in DEV_DIFFERENCES]
+    out += ["", "## Deliberate behavioural differences from ccx 2.24", ""]
     out += [f"- **{title}**: {text}" for title, text in DIFFERENCES]
     return out
 
@@ -721,7 +821,7 @@ def build_report(results, suite_dir, report, environment):
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
     lines += environment_section(environment, perf) + [""]
     lines += accuracy_section(rows, summary, plots) + [""]
-    lines += agreement_section(rows, summary, suite) + [""]
+    lines += agreement_section(rows, summary, suite, plots) + [""]
     lines += coverage_section(classification, suite) + [""]
     lines += performance + [""]
     lines += soft_goal + [""]

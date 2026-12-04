@@ -152,6 +152,32 @@ def test_plots_are_written_as_png_and_linked_from_the_report(tmp_path):
         assert image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", link
 
 
+def test_performance_table_shows_median_and_min_max_spread(tmp_path):
+    text, _ = generate(tmp_path)
+    row = next(r for r in table_rows(text, "C3D10_100k") if "[" in r)
+    # ccx 1 thread: median 13.0, min 0.98x, max 1.02x
+    assert "13.0 [12.7-13.3]" in row
+
+
+def test_accuracy_delta_plot_is_linked_from_the_agreement_section(tmp_path):
+    text, folder = generate(tmp_path)
+    agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]
+    assert "](plots/accuracy_delta.png)" in agreement
+    assert (folder / "plots/accuracy_delta.png").read_bytes()[:4] == b"\x89PNG"
+
+
+def test_report_documents_gate_decisions_dev_differences_and_perf_scope(tmp_path):
+    text, _ = generate(tmp_path)
+    agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]
+    assert "last printed digit" in agreement and "6 significant digits" in agreement
+    assert "TOTALS" in agreement and "RF" in agreement
+    dev = text.split("## CalculiX development source vs ccx 2.24")[1].split("\n## ")[0]
+    assert "VERSION" in dev and "C3D20R" in dev
+    performance = text.split("## Performance")[1].split("\n## ")[0]
+    assert "C3D10 and C3D20R" in performance and "not timed" in performance
+    assert "1M DOF" in performance and "calculix-models" in performance
+
+
 def test_environment_metadata_is_recorded(tmp_path):
     text, _ = generate(tmp_path)
     environment = text.split("## Environment")[1].split("\n## ")[0]
