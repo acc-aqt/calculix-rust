@@ -68,24 +68,22 @@ pub fn run_deck_with_files(job: &str, deck: &str, files: &[(&str, &str)]) -> Job
         std::fs::create_dir_all(path.parent().unwrap()).expect("create include dir");
         std::fs::write(path, text).expect("write include file");
     }
-    run_in(dir, job)
+    run_in(dir, job, &[], &[])
 }
 
 /// Writes `deck` as `<job>.inp` into a fresh temp dir and runs `ccx-rs <extra_args> -i <job>`.
 pub fn run_deck_with_args(job: &str, deck: &str, extra_args: &[&str]) -> JobRun {
     let dir = tempfile::tempdir().expect("create temp dir");
     std::fs::write(dir.path().join(format!("{job}.inp")), deck).expect("write deck");
-    run_with_args(dir, job, extra_args)
+    run_in(dir, job, extra_args, &[])
 }
 
-fn run_in(dir: tempfile::TempDir, job: &str) -> JobRun {
-    run_with_args(dir, job, &[])
-}
-
-fn run_with_args(dir: tempfile::TempDir, job: &str, extra_args: &[&str]) -> JobRun {
+/// Runs `ccx-rs <args> -i <job>` in `dir` with extra environment variables.
+fn run_in(dir: tempfile::TempDir, job: &str, args: &[&str], env: &[(&str, &str)]) -> JobRun {
     let output = Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
-        .args(extra_args)
+        .args(args)
         .args(["-i", job])
+        .envs(env.iter().copied())
         .current_dir(dir.path())
         .output()
         .expect("spawn ccx-rs");
@@ -101,6 +99,12 @@ fn run_with_args(dir: tempfile::TempDir, job: &str, extra_args: &[&str]) -> JobR
 /// Runs `tests/decks/<name>.inp` (plus the include directory `tests/decks/<name>/`, if any)
 /// in a temp dir.
 pub fn run_stored_deck(name: &str) -> JobRun {
+    run_stored_deck_with(name, &[], &[])
+}
+
+/// Like `run_stored_deck`, with extra command-line arguments (before `-i <job>`) and extra
+/// environment variables.
+pub fn run_stored_deck_with(name: &str, args: &[&str], env: &[(&str, &str)]) -> JobRun {
     let dir = tempfile::tempdir().expect("create temp dir");
     let deck = repo_path(&format!("tests/decks/{name}.inp"));
     std::fs::copy(&deck, dir.path().join(format!("{name}.inp"))).expect("copy deck");
@@ -108,7 +112,7 @@ pub fn run_stored_deck(name: &str) -> JobRun {
     if support.is_dir() {
         copy_dir(&support, &dir.path().join(name));
     }
-    run_in(dir, name)
+    run_in(dir, name, args, env)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -127,8 +131,13 @@ fn copy_dir(from: &Path, to: &Path) {
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
 /// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
 pub fn assert_deck_matches_ccx(name: &str) {
-    let run = run_stored_deck(name);
-    if let Err(e) = compare_with_reference(&run, &repo_path("tests/reference")) {
+    assert_run_matches_ccx(name, &run_stored_deck(name));
+}
+
+/// Compares the output of `run` (a run of `tests/decks/<name>.inp`) against the stored
+/// ccx 2.24 reference.
+pub fn assert_run_matches_ccx(name: &str, run: &JobRun) {
+    if let Err(e) = compare_with_reference(run, &repo_path("tests/reference")) {
         panic!("{name}: {e}");
     }
 }
@@ -168,5 +177,5 @@ pub fn compare_with_reference(run: &JobRun, reference_dir: &Path) -> Result<(), 
 pub fn run_suite_deck(name: &str) -> JobRun {
     let dir = tempfile::tempdir().expect("create temp dir");
     copy_dir(&repo_path(&format!("tests/suite/decks/{name}")), dir.path());
-    run_in(dir, name)
+    run_in(dir, name, &[], &[])
 }

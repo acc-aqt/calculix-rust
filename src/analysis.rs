@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::material::{self, ElasticityMatrix};
 use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
+use crate::timing::{PhaseTimes, timed};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
 pub struct StepResult {
@@ -60,34 +61,68 @@ pub fn solve_static_step(
     model: &Model,
     step: &Step,
     solver: &dyn LinearSolver,
+    times: &mut PhaseTimes,
 ) -> Result<StepResult> {
-    let dofs = &DofMap::new(model, step)?;
-    let mut matrix = SymmetricMatrix {
-        size: dofs.count,
-        upper: Vec::new(),
-    };
+    let (dofs, matrix, rhs) = timed(&mut times.assemble, || assemble(model, step))?;
+    let solution = solver.solve(matrix, &rhs, times).map_err(|e| match e {
+        SolverError::Singular => Error::Singular(
+            "the stiffness matrix is singular: the model has rigid-body modes \
+             (insufficient boundary conditions) or unconnected degrees of freedom"
+                .into(),
+        ),
+        SolverError::Failed(message) => Error::Singular(format!("linear solver failed: {message}")),
+    })?;
+    timed(&mut times.recovery, || recover(model, &dofs, &solution))
+}
+
+/// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).
+fn assemble(model: &Model, step: &Step) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
+    let dofs = DofMap::new(model, step)?;
+    let element_unknowns: Vec<Vec<usize>> = model
+        .elements
+        .iter()
+        .map(|element| {
+            let mut unknowns: Vec<usize> = element_expansions(&dofs, element)
+                .iter()
+                .flat_map(|affine| affine.terms.iter().map(|&(eq, _)| eq))
+                .collect();
+            unknowns.sort_unstable();
+            unknowns.dedup();
+            unknowns
+        })
+        .collect();
+    let positions = dofs
+        .unknown_nodes()
+        .iter()
+        .map(|&node| model.node(node).expect("validated node"))
+        .collect();
+    let mut matrix = SymmetricMatrix::from_groups(&element_unknowns, positions);
     let mut rhs = vec![0.0; dofs.count];
-    for element in &model.elements {
+    // Position of an unknown within the current element's unknowns.
+    let mut local = vec![0; dofs.count];
+    let mut block = Vec::new();
+    for (element, unknowns) in model.elements.iter().zip(&element_unknowns) {
         let k = element_stiffness(model, element)?;
-        let expansions: Vec<&Affine> = element
-            .nodes
-            .iter()
-            .flat_map(|&node| (0..3).map(move |direction| dofs.expansion(node, direction)))
-            .collect();
+        let expansions = element_expansions(&dofs, element);
+        for (p, &eq) in unknowns.iter().enumerate() {
+            local[eq] = p;
+        }
+        let m = unknowns.len();
+        block.clear();
+        block.resize(m * m, 0.0);
         // Element contribution to TᵀKT and to −Tᵀ·K·u_p.
         for (r, row) in expansions.iter().enumerate() {
             for (c, col) in expansions.iter().enumerate() {
                 let k_rc = k.get(r, c);
                 for &(i, a) in &row.terms {
                     for &(j, b) in &col.terms {
-                        if i <= j {
-                            matrix.upper.push((i, j, a * b * k_rc));
-                        }
+                        block[local[i] * m + local[j]] += a * b * k_rc;
                     }
                     rhs[i] -= a * k_rc * col.offset;
                 }
             }
         }
+        matrix.add_block(unknowns, &block);
     }
 
     for (node, force) in external_forces(model, step)?.iter().enumerate() {
@@ -99,17 +134,21 @@ pub fn solve_static_step(
         }
     }
 
-    let solution = solver.solve(&matrix, &rhs).map_err(|e| match e {
-        SolverError::Singular => Error::Singular(
-            "the stiffness matrix is singular: the model has rigid-body modes \
-             (insufficient boundary conditions) or unconnected degrees of freedom"
-                .into(),
-        ),
-        SolverError::Failed(message) => Error::Singular(format!("linear solver failed: {message}")),
-    })?;
+    Ok((dofs, matrix, rhs))
+}
 
+/// Expansion of each element DOF (node-major) in terms of the free unknowns.
+fn element_expansions<'a>(dofs: &'a DofMap, element: &Element) -> Vec<&'a Affine> {
+    element
+        .nodes
+        .iter()
+        .flat_map(|&node| (0..3).map(move |direction| dofs.expansion(node, direction)))
+        .collect()
+}
+
+fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult> {
     let displacements: Vec<[f64; 3]> = (0..model.nodes.len())
-        .map(|node| std::array::from_fn(|direction| dofs.displacement(node, direction, &solution)))
+        .map(|node| std::array::from_fn(|direction| dofs.displacement(node, direction, solution)))
         .collect();
     let mut forces = internal_forces(model, &displacements)?;
     dofs.add_equation_reactions(&mut forces);
