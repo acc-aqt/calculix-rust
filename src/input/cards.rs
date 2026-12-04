@@ -11,6 +11,8 @@ use crate::error::{Error, Result};
 const MAX_INCLUDE_DEPTH: usize = 9;
 /// splitline.f: at most 16 fields per line.
 const MAX_FIELDS: usize = 16;
+/// ccx reads real fields with `f20.0`: longer fields are truncated to 20 characters.
+const REAL_FIELD_WIDTH: usize = 20;
 /// headings.f keeps 66 characters of each heading line.
 const HEADING_WIDTH: usize = 66;
 /// Parameters whose value keeps its case (readinput.c); OUTPUT= is uppercased here.
@@ -264,11 +266,24 @@ impl DataLine {
     }
 
     /// Fortran `f20.0` semantics: blank reads as 0, `D` exponents and a missing exponent
-    /// letter (`1.5-3`) are accepted.
+    /// letter (`1.5-3`) are accepted. Unlike ccx, a field longer than 20 characters is read
+    /// in full, with a warning that ccx would truncate it.
     pub fn real(&self, index: usize) -> Result<f64> {
         let text = self.field(index);
-        parse_fortran_real(text)
-            .ok_or_else(|| self.error(format!("field {} is not a number: {text}", index + 1)))
+        let value = parse_fortran_real(text)
+            .ok_or_else(|| self.error(format!("field {} is not a number: {text}", index + 1)))?;
+        if text.len() > REAL_FIELD_WIDTH {
+            eprintln!(
+                "*WARNING reading input, line {} of {}: field {} ({text}) has more than \
+                 {REAL_FIELD_WIDTH} characters; ccx-rs reads it in full, ccx 2.24 would \
+                 truncate it to {}",
+                self.line,
+                self.file,
+                index + 1,
+                &text[..REAL_FIELD_WIDTH]
+            );
+        }
+        Ok(value)
     }
 }
 

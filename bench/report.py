@@ -69,7 +69,8 @@ DIFFERENCES = [
      "ccx-rs matches names exactly and rejects the rest. Parameter values keep ccx's prefix "
      "rules where ccx documents them (TYPE=ISO*, ORTHO*, ENGINEERING CONSTANTS*)."),
     ("Long real fields", "ccx 2.24 reads real numbers as 20 characters and silently truncates "
-     "longer fields (-9.52380952380952e-05 becomes -9.52). ccx-rs reads the full field. The "
+     "longer fields (-9.52380952380952e-05 becomes -9.52). ccx-rs reads the full field and "
+     "prints a warning with file and line that ccx would truncate it. The "
      "benchmark generators write at most 20 characters so both solvers see the same model."),
     ("*EQUATION with a repeated DOF", "a ccx 2.24 defect: a DOF that appears twice in one "
      "equation (and is not cascaded) gives unbalanced reactions. ccx-rs merges the terms and "

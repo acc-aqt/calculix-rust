@@ -92,7 +92,10 @@ def check(ccx_rs: str, suite: Path, deck: Path) -> str | None:
         )
     if result.returncode == 0:
         return None
-    first = (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[0]
+    # Warnings (e.g. long real fields) may precede the error on stderr.
+    lines = result.stderr.strip().splitlines()
+    errors = [line for line in lines if line.startswith("*ERROR")]
+    first = (errors or lines or [f"exit code {result.returncode}"])[0]
     return ERROR_PREFIX.sub("", first)
 
 

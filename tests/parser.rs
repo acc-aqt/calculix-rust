@@ -74,6 +74,30 @@ fn assert_fails_with(run: &common::JobRun, needles: &[&str]) {
 }
 
 #[test]
+fn real_fields_longer_than_ccx_reads_are_read_in_full_with_a_warning() {
+    // 21 characters: ccx 2.24 would read only "-9.52380952380952e-0" = -9.52.
+    let long = common::run_deck(
+        "long",
+        &deck("", "*CLOAD\n7,1,-9.52380952380952e-05\n"),
+    );
+    let short = common::run_deck(
+        "long",
+        &deck("", "*CLOAD\n7,1,-9.52380952380952e-5\n"),
+    );
+    assert!(long.succeeded(), "{}", long.stderr);
+    assert!(short.succeeded(), "{}", short.stderr);
+    assert_eq!(long.dat_text(), short.dat_text());
+    for needle in [
+        "*WARNING reading input, line 23 of long.inp",
+        "-9.52380952380952E-05",
+        "ccx 2.24 would truncate it to -9.52380952380952E-0",
+    ] {
+        assert!(long.stderr.contains(needle), "stderr lacks {needle:?}:\n{}", long.stderr);
+    }
+    assert!(!short.stderr.contains("WARNING"), "{}", short.stderr);
+}
+
+#[test]
 fn the_error_test_deck_is_valid() {
     let run = common::run_deck("valid", &deck("", ""));
     assert!(run.succeeded(), "{}", run.stderr);
