@@ -53,3 +53,35 @@ fn unsupported_keyword_fails_the_check_with_the_reader_message() {
     );
     assert!(files_written(&run).is_empty(), "{:?}", files_written(&run));
 }
+
+fn static_step(parameters: &str) -> String {
+    format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC{parameters}\n*CLOAD\n7,3,1.\n*END STEP\n"
+    )
+}
+
+#[test]
+fn direct_solver_choices_are_in_scope() {
+    for parameters in ["", ",SOLVER=SPOOLES", ",SOLVER=PARDISO", ",SOLVER=PASTIX"] {
+        let run = common::run_deck_with_args("direct", &static_step(parameters), &["--check"]);
+        assert!(run.succeeded(), "{parameters}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn iterative_and_unknown_solvers_are_out_of_scope() {
+    for (parameters, value) in [
+        (",SOLVER=ITERATIVE SCALING", "ITERATIVESCALING"),
+        (",SOLVER=ITERATIVE CHOLESKY", "ITERATIVECHOLESKY"),
+        (",SOLVER=FOO", "FOO"),
+    ] {
+        let run = common::run_deck_with_args("iterative", &static_step(parameters), &["--check"]);
+        assert_eq!(run.exit_code, Some(201), "{parameters}");
+        assert!(
+            run.stderr.contains(&format!("unsupported *STATIC SOLVER={value}"))
+                && run.stderr.contains("line 22"),
+            "stderr:\n{}",
+            run.stderr
+        );
+    }
+}

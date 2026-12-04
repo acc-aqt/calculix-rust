@@ -836,6 +836,11 @@ impl DeckReader {
 
     fn read_static(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["SOLVER"])?;
+        // ccx's direct solvers all give the same results; its iterative ones do not.
+        match card.param("SOLVER") {
+            None | Some("SPOOLES" | "PARDISO" | "PASTIX") => {}
+            Some(other) => return Err(card.error(format!("unsupported *STATIC SOLVER={other}"))),
+        }
         let open = step_of(&mut self.open_step, card)?;
         if let Some(data) = card.data.first() {
             let period = data.real(1)?;

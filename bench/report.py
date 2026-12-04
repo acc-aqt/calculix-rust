@@ -94,6 +94,11 @@ DIFFERENCES = [
     ("Input limits", "ccx splits lines longer than 1319 characters and truncates fields longer "
      "than 132 characters; ccx-rs does neither. More than 16 fields on a data line is an "
      "error. *INCLUDE nests up to 9 levels."),
+    ("*STATIC solver choice", "SOLVER=SPOOLES, PARDISO and PASTIX (and the default) are "
+     "accepted: they are direct solvers with the same results, and ccx-rs uses its own sparse "
+     "Cholesky for all of them. ITERATIVE SCALING / ITERATIVE CHOLESKY (converged only to "
+     "ccx's iterative tolerance) and unknown values are hard errors, so the test decks beampic "
+     "and beampis are unsupported rather than compared."),
     ("Run stamps", "the .frd header says VERSION \"ccx-rs x.y.z\", DATE/TIME are UTC and "
      "COMPILETIME is blank; comparisons skip these lines."),
 ]
@@ -497,7 +502,8 @@ def coverage_section(classification, suite):
                  [[counts.get("decks", len(decks)), counts.get("in-scope", 0), passing,
                    counts.get("excluded", 0), counts.get("unsupported", 0)]]),
            "", "### Excluded in-scope decks", ""]
-    out += [f"- **{name}**: {reason}" for name, status, reason in decks if status == "excluded"]
+    excluded = [f"- **{name}**: {reason}" for name, status, reason in decks if status == "excluded"]
+    out += excluded or ["None."]
     out += ["", "### Top reasons for unsupported decks", "",
             table(["first unsupported feature", "decks"], reasons)]
     return out
