@@ -231,6 +231,17 @@ fn missing_input_file_fails() {
 }
 
 #[test]
+fn fixed_on_cload_and_dload_is_an_unsupported_parameter() {
+    for (keyword, line) in [("*CLOAD,FIXED", "7,3,1."), ("*DLOAD,FIXED", "1,P2,1.")] {
+        let deck = format!("{MESH}{FIXED_BOTTOM}*STEP\n*STATIC\n{keyword}\n{line}\n*END STEP\n");
+        assert_fails_with(
+            &common::run_deck("fixedload", &deck),
+            &["unsupported parameter FIXED on", "line 23"],
+        );
+    }
+}
+
+#[test]
 fn transform_after_the_first_step_is_reported() {
     let deck = format!("{MESH}*BOUNDARY\n1,1,3\n{STEP}*TRANSFORM,NSET=NALL\n1.,0.,0.,0.,1.,0.\n");
     assert_fails_with(

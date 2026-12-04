@@ -848,15 +848,9 @@ impl DeckReader {
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
+        card.check_params(&["OP", "AMPLITUDE"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
-        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
-        // previous step (vold), ignoring any value on the data line.
-        let fixed = card.params.iter().any(|p| p.name == "FIXED");
-        if fixed && amplitude.is_some() {
-            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
-        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -885,15 +879,9 @@ impl DeckReader {
     }
 
     fn read_dload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
+        card.check_params(&["OP", "AMPLITUDE"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
-        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
-        // previous step (vold), ignoring any value on the data line.
-        let fixed = card.params.iter().any(|p| p.name == "FIXED");
-        if fixed && amplitude.is_some() {
-            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
-        }
         let mut pressures = Vec::new();
         let mut gravity = Vec::new();
         for data in &card.data {
