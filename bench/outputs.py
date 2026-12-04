@@ -25,6 +25,10 @@ def read_dat(path):
         if not text or text.startswith(("S T E P", "INCREMENT")):
             continue
         tokens = text.split()
+        # *EL PRINT in an orientation system appends the orientation name (a20).
+        label = ()
+        if blocks and len(tokens) > 2 and re.fullmatch(r"\d+", tokens[0]) and not _is_number(tokens[-1]):
+            label, tokens = (tokens[-1],), tokens[:-1]
         try:
             values = [float(t) for t in tokens]
         except ValueError:
@@ -32,13 +36,21 @@ def read_dat(path):
             continue
         block = blocks[-1]
         if re.fullmatch(r"\d+", tokens[0]) and len(tokens) > 1:
-            block.ids.append(tuple(int(t) for t in tokens[:_id_columns(block.title, tokens)]))
-            values = values[len(block.ids[-1]):]
+            block.ids.append(tuple(int(t) for t in tokens[:_id_columns(block.title, tokens)]) + label)
+            values = values[len(block.ids[-1]) - len(label):]
         else:
             block.ids.append(())
         block.rows.append(values)
         block.last_digit.append([0.0] * len(values))
     return blocks
+
+
+def _is_number(token):
+    try:
+        float(token)
+        return True
+    except ValueError:
+        return False
 
 
 def _id_columns(title, tokens):
@@ -87,6 +99,25 @@ def compare(actual, reference):
                 if not math.isfinite(va) or abs(va - vb) > tol + max(da, db):
                     return f"{a.title}: row {ident}: {va} vs {vb} (tolerance {tol:.3g})"
     return None
+
+
+def gate_ratio(actual, reference):
+    """Worst |a-b| over its allowed difference (tolerance plus last-digit unit) across all
+    blocks: <= 1 passes the gate; inf if the structure differs or a value is not finite."""
+    if [b.title for b in actual] != [b.title for b in reference]:
+        return math.inf
+    worst = 0.0
+    for a, b in zip(actual, reference):
+        if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
+            return math.inf
+        scale = max((abs(v) for row in b.rows for v in row), default=0.0)
+        tol = REL * scale + ABS
+        for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit):
+            for va, vb, da, db in zip(ra, rb, ua, ub):
+                if not math.isfinite(va):
+                    return math.inf
+                worst = max(worst, abs(va - vb) / (tol + max(da, db)))
+    return worst
 
 
 def frd_field(blocks, name, step=1):

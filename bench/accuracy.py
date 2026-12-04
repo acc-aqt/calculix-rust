@@ -84,6 +84,7 @@ def evaluate(benchmark, case, ccx_rs, ccx, work):
     dat_rs, frd_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
     dat_cx, frd_cx = run_solver(ccx, case, work / case.name / "ccx")
     mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx)
+    ratio = max(outputs.gate_ratio(dat_rs, dat_cx), outputs.gate_ratio(frd_rs, frd_cx))
     shutil.rmtree(work / case.name)
     values_rs = benchmark.extract(case, dat_rs, frd_rs)
     values_cx = benchmark.extract(case, dat_cx, frd_cx)
@@ -94,7 +95,7 @@ def evaluate(benchmark, case, ccx_rs, ccx, work):
                      "h": case.h, "dof": case.dof, "quantity": quantity, "exact": exact,
                      "ccx_rs": rs, "ccx": cx, "error_ccx_rs": (rs - exact) / abs(exact),
                      "error_ccx": (cx - exact) / abs(exact), "outputs_agree": mismatch is None,
-                     "mismatch": mismatch or ""})
+                     "gate_ratio": f"{ratio:.3g}", "mismatch": mismatch or ""})
     return rows
 
 
@@ -130,6 +131,7 @@ def summarize(rows):
             "rate_ok": rate is None or expected is None or rate >= expected - RATE_SLACK,
             "finest_error": finest, "finest_limit": benchmark.finest_limit, "finest_ok": accurate,
             "max_ccx_rs_vs_ccx_error_diff": max(abs(r["error_ccx_rs"] - r["error_ccx"]) for r in series),
+            "max_gate_ratio": max(float(r["gate_ratio"]) for r in series),
             "outputs_agree": all(r["outputs_agree"] for r in series),
             "exception": exception})
     return summary
