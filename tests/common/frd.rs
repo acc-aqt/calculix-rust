@@ -4,6 +4,8 @@
 //! record layout byte for byte (except run-dependent `1U` values such as DATE and TIME).
 //! Numeric rows are parsed by fixed columns (`%3s%10d` + `%12.5E` fields).
 
+use super::gate_tolerance;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrdFile {
     /// `1C` and `1U` lines.
@@ -296,7 +298,7 @@ fn compare_rows(actual: &[FrdRow], reference: &[FrdRow]) -> Result<(), String> {
         .iter()
         .flat_map(|r| &r.values)
         .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let tolerance = 1e-6 * max_ref + 1e-12;
+    let tolerance = gate_tolerance(max_ref);
     for (ra, rb) in actual.iter().zip(reference) {
         for (va, vb) in ra.values.iter().zip(&rb.values) {
             let excess = (va - vb).abs() - last_digit_unit(*va).max(last_digit_unit(*vb));

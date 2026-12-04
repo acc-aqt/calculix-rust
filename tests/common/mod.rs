@@ -3,6 +3,11 @@
 pub mod dat;
 pub mod frd;
 
+/// The spec's accuracy gate: a block passes if `max|a-b| <= gate_tolerance(max|b|)`.
+pub fn gate_tolerance(scale: f64) -> f64 {
+    1e-6 * scale + 1e-12
+}
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

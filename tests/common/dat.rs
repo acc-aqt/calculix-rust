@@ -5,6 +5,8 @@
 
 use std::fmt::Write as _;
 
+use super::gate_tolerance;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DatFile {
     pub steps: Vec<DatStep>,
@@ -285,7 +287,7 @@ fn reaction_scale(step: &DatStep, block: &DatBlock) -> f64 {
 }
 
 fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), String> {
-    if (a.time - b.time).abs() > 1e-6 * b.time.abs() + 1e-12 {
+    if (a.time - b.time).abs() > gate_tolerance(b.time.abs()) {
         return Err(format!("time {} vs reference {}", a.time, b.time));
     }
     if a.rows.len() != b.rows.len() {
@@ -310,7 +312,7 @@ fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), Str
             max_diff = max_diff.max((va - vb).abs());
         }
     }
-    let tolerance = 1e-6 * max_ref.max(scale_floor) + 1e-12;
+    let tolerance = gate_tolerance(max_ref.max(scale_floor));
     if max_diff > tolerance {
         return Err(format!("max|a-b| = {max_diff:e} exceeds {tolerance:e}"));
     }
