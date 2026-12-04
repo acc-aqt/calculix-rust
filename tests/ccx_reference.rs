@@ -261,3 +261,33 @@ fn single_distorted_c3d20_with_face_pressure_matches_ccx() {
 fn single_distorted_orthotropic_c3d20r_with_orientation_matches_ccx() {
     common::assert_deck_matches_ccx("c3d20r_single_ortho");
 }
+
+#[test]
+fn benchmark_cantilever_c3d8_n2_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_c3d8_n2");
+}
+
+#[test]
+fn benchmark_cantilever_c3d8_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_c3d8_n4");
+}
+
+#[test]
+fn benchmark_cantilever_c3d20r_n2_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_c3d20r_n2");
+}
+
+#[test]
+fn benchmark_cantilever_c3d10_n1_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_c3d10_n1");
+}
+
+#[test]
+fn benchmark_gravity_bar_c3d20_n1_matches_ccx() {
+    common::assert_deck_matches_ccx("gravity_bar_c3d20_n1");
+}
+
+#[test]
+fn benchmark_gravity_bar_c3d15_n1_matches_ccx() {
+    common::assert_deck_matches_ccx("gravity_bar_c3d15_n1");
+}
