@@ -10,8 +10,13 @@ pub enum Error {
         card: String,
         message: String,
     },
+    /// Bad command line: the message is the usage line.
+    Usage(String),
     Io(String),
-    Singular(String),
+    /// The stiffness matrix is singular (rigid-body modes or unconnected DOFs).
+    Singular,
+    /// Any other failure of the linear solver.
+    SolverFailed(String),
     Model(String),
 }
 
@@ -40,8 +45,16 @@ impl fmt::Display for Error {
                     "*ERROR reading input, line {line} of {file}: {message}\n  card: {card}"
                 )
             }
+            Error::Usage(usage) => write!(f, "{usage}"),
             Error::Io(message) => write!(f, "*ERROR: {message}"),
-            Error::Singular(message) => write!(f, "*ERROR in solver: {message}"),
+            Error::Singular => write!(
+                f,
+                "*ERROR in solver: the stiffness matrix is singular: the model has rigid-body \
+                 modes (insufficient boundary conditions) or unconnected degrees of freedom"
+            ),
+            Error::SolverFailed(message) => {
+                write!(f, "*ERROR in solver: the linear solver failed: {message}")
+            }
             Error::Model(message) => write!(f, "*ERROR in model: {message}"),
         }
     }

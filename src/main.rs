@@ -112,7 +112,7 @@ struct Options {
 impl Options {
     /// Accepts `-i job` or `-i job.inp`, like ccx, plus optional `--check` and `--timing`.
     fn parse(args: &[String]) -> Result<Self> {
-        let usage = || Error::Io("usage: ccx-rs [--check] -i <jobname> [--timing]".into());
+        let usage = || Error::Usage("usage: ccx-rs [--check] -i <jobname> [--timing]".into());
         let mut job = None;
         let mut check_only = false;
         let mut timing = false;

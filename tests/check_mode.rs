@@ -78,7 +78,8 @@ fn iterative_and_unknown_solvers_are_out_of_scope() {
         let run = common::run_deck_with_args("iterative", &static_step(parameters), &["--check"]);
         assert_eq!(run.exit_code, Some(201), "{parameters}");
         assert!(
-            run.stderr.contains(&format!("unsupported *STATIC SOLVER={value}"))
+            run.stderr
+                .contains(&format!("unsupported *STATIC SOLVER={value}"))
                 && run.stderr.contains("line 22"),
             "stderr:\n{}",
             run.stderr

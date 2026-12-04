@@ -219,6 +219,24 @@ fn parallel_orientation_points_fail() {
 }
 
 #[test]
+fn bad_command_line_prints_the_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [&[][..], &["-i"][..], &["-i", "job", "--verbose"][..]] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(201), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "usage: ccx-rs [--check] -i <jobname> [--timing]\n",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn missing_input_file_fails() {
     let dir = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ccx-rs"))

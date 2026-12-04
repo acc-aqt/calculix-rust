@@ -65,12 +65,8 @@ pub fn solve_static_step(
 ) -> Result<StepResult> {
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || assemble(model, step))?;
     let solution = solver.solve(matrix, &rhs, times).map_err(|e| match e {
-        SolverError::Singular => Error::Singular(
-            "the stiffness matrix is singular: the model has rigid-body modes \
-             (insufficient boundary conditions) or unconnected degrees of freedom"
-                .into(),
-        ),
-        SolverError::Failed(message) => Error::Singular(format!("linear solver failed: {message}")),
+        SolverError::Singular => Error::Singular,
+        SolverError::Failed(message) => Error::SolverFailed(message),
     })?;
     timed(&mut times.recovery, || recover(model, &dofs, &solution))
 }
