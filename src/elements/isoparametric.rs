@@ -20,25 +20,54 @@ pub fn stiffness(
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
 ) -> Result<ElementStiffness, String> {
-    let size = 3 * coords.len();
+    let nodes = coords.len();
+    let size = 3 * nodes;
     let mut k = vec![0.0; size * size];
     for &(point, weight) in rule {
         let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
-        let b = b_matrix(&dn);
-        let db: Vec<Vec<f64>> = (0..6)
-            .map(|i| {
-                (0..size)
-                    .map(|c| (0..6).map(|j| d[i][j] * b[j][c]).sum::<f64>() * det * weight)
-                    .collect()
+        let b: Vec<NodeB> = dn.iter().map(node_b).collect();
+        // (D·B_b)·det·w per node b; then the 3x3 block K_ab += B_aᵀ·(D·B_b), b >= a.
+        let db: Vec<NodeB> = b
+            .iter()
+            .map(|bb| {
+                std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        (0..6).map(|m| d[i][m] * bb[m][j]).sum::<f64>() * det * weight
+                    })
+                })
             })
             .collect();
-        for r in 0..size {
-            for c in 0..size {
-                k[r * size + c] += (0..6).map(|i| b[i][r] * db[i][c]).sum::<f64>();
+        for (a, ba) in b.iter().enumerate() {
+            for (bn, dbb) in db.iter().enumerate().skip(a) {
+                for r in 0..3 {
+                    for c in 0..3 {
+                        k[(3 * a + r) * size + 3 * bn + c] +=
+                            (0..6).map(|i| ba[i][r] * dbb[i][c]).sum::<f64>();
+                    }
+                }
             }
         }
     }
+    for r in 0..size {
+        for c in 0..r - r % 3 {
+            k[r * size + c] = k[c * size + r];
+        }
+    }
     Ok(ElementStiffness { size, values: k })
+}
+
+/// The 6x3 block of the strain-displacement matrix for one node.
+type NodeB = [[f64; 3]; 6];
+
+fn node_b(&[dx, dy, dz]: &[f64; 3]) -> NodeB {
+    [
+        [dx, 0.0, 0.0],
+        [0.0, dy, 0.0],
+        [0.0, 0.0, dz],
+        [dy, dx, 0.0],
+        [dz, 0.0, dx],
+        [0.0, dz, dy],
+    ]
 }
 
 /// `f_a = sum_ip N_a * force_per_volume * det J * w`.
