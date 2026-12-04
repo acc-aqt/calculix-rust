@@ -38,7 +38,6 @@ pub struct DofMap {
 
 impl DofMap {
     pub fn new(model: &Model, step: &Step) -> Result<Self> {
-        reject_equation_cycles(&model.equations)?;
         let spcs = SpcSet::new(model, step)?;
         let node_count = model.nodes.len() + spcs.hidden_nodes;
         let equations = cascade(&spcs.equations)?;
@@ -246,8 +245,9 @@ impl SpcSet {
 /// Rewrites the equations so that no independent term is the dependent DOF of an equation
 /// (ccx cascade.c), merging repeated DOFs and dropping vanishing independent terms. This is
 /// Gauss-Jordan elimination of the dependent DOFs in input order, so equations that refer to
-/// each other's dependents (e.g. several transformed SPCs on one node) are resolved exactly.
-/// `*EQUATION` cycles are rejected beforehand by `DofMap::new` (deliberate deviation).
+/// each other's dependents, cyclically or not (several transformed SPCs on one node, *EQUATIONs
+/// on transformed nodes), are resolved exactly. ccx's repeated substitution reaches the same
+/// equations; a cycle that leaves a zero dependent coefficient is an error (ccx only warns).
 pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
     let mut equations: Vec<Equation> = equations.iter().map(merged).collect();
     let dependent_of: HashMap<(NodeId, Dof), usize> = equations
@@ -302,62 +302,6 @@ fn substituted(equation: &Equation, position: usize, source: &Equation) -> Equat
         ..*t
     }));
     merged(&Equation { terms })
-}
-
-/// Rejects `*EQUATION`s whose dependent DOFs depend on themselves through other equations.
-pub fn reject_equation_cycles(equations: &[Equation]) -> Result<()> {
-    let dependent_of: HashMap<(NodeId, Dof), usize> = equations
-        .iter()
-        .enumerate()
-        .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
-        .collect();
-    reject_cycles(equations, &dependent_of)
-}
-
-/// Depth-first search over "independent term is the dependent DOF of equation j" edges.
-fn reject_cycles(
-    equations: &[Equation],
-    dependent_of: &HashMap<(NodeId, Dof), usize>,
-) -> Result<()> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Mark {
-        New,
-        InProgress,
-        Done,
-    }
-    let mut marks = vec![Mark::New; equations.len()];
-    for root in 0..equations.len() {
-        if marks[root] != Mark::New {
-            continue;
-        }
-        marks[root] = Mark::InProgress;
-        let mut stack = vec![(root, 0)];
-        while let Some((index, next_term)) = stack.pop() {
-            let Some(term) = equations[index].independents().get(next_term) else {
-                marks[index] = Mark::Done;
-                continue;
-            };
-            stack.push((index, next_term + 1));
-            let Some(&child) = dependent_of.get(&(term.node, term.dof)) else {
-                continue;
-            };
-            match marks[child] {
-                Mark::New => {
-                    marks[child] = Mark::InProgress;
-                    stack.push((child, 0));
-                }
-                Mark::InProgress => {
-                    return Err(Error::Model(format!(
-                        "equations are cyclic: node {} in direction {} depends on itself \
-                         through other equations",
-                        term.node, term.dof
-                    )));
-                }
-                Mark::Done => {}
-            }
-        }
-    }
-    Ok(())
 }
 
 fn merged(equation: &Equation) -> Equation {

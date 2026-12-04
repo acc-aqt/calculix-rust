@@ -128,10 +128,13 @@ fn boundary_condition_on_a_dependent_dof_is_reported() {
 }
 
 #[test]
-fn cyclic_equations_are_reported() {
+fn degenerate_cyclic_equations_are_reported() {
     let deck =
-        format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-2.\n2\n6,3,1.,7,3,-2.\n{STEP}");
-    assert_fails_with(&common::run_deck("eqcycle", &deck), &["cyclic"]);
+        format!("{MESH}*BOUNDARY\n1,1,3\n*EQUATION\n2\n7,3,1.,6,3,-1.\n2\n6,3,1.,7,3,-1.\n{STEP}");
+    assert_fails_with(
+        &common::run_deck("eqcycle", &deck),
+        &["coefficient of the dependent DOF", "node 6"],
+    );
 }
 
 #[test]

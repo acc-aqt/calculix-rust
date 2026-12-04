@@ -63,7 +63,7 @@ impl FrdWriter {
             let values = output_axes(model, &result.forces, files.reaction_force_local);
             self.write_vector_block(step_number, time, "FORC", 'F', &values);
         }
-        if files.stress {
+        if files.stress_error {
             let error = error_estimator::stress_error(model, result);
             self.write_block_header(step_number, time);
             let out = &mut self.out;

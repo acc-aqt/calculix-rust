@@ -6,6 +6,8 @@
 mod cards;
 mod loads;
 
+use std::collections::BTreeMap;
+
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
@@ -123,6 +125,9 @@ struct DeckReader {
     /// `.frd` requests; the first `*NODE FILE` (`*EL FILE`) of a step replaces the node
     /// (element) requests, otherwise they carry over.
     files: FileRequests,
+    /// `*BOUNDARY,FIXED` DOFs currently defined, with the number of steps finished when they
+    /// were defined: their value is the displacement at the end of that step (0: zero).
+    fixed_boundaries: BTreeMap<(NodeId, Dof), usize>,
     /// Sum of the periods of the finished steps.
     total_time: f64,
     steps: Vec<Step>,
@@ -465,8 +470,11 @@ impl DeckReader {
         let elastic = match card.param("TYPE") {
             None => read_isotropic(card)?,
             Some(kind) if kind.starts_with("ISO") => read_isotropic(card)?,
-            Some("ORTHO") => Elastic::Orthotropic(read_nine_constants(card)?),
-            Some("ENGINEERINGCONSTANTS") => {
+            // elastics.f compares fixed-length prefixes of the value.
+            Some(kind) if kind.starts_with("ORTHO") => {
+                Elastic::Orthotropic(read_nine_constants(card)?)
+            }
+            Some(kind) if kind.starts_with("ENGINEERINGCONSTANTS") => {
                 Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
             }
             Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
@@ -608,9 +616,15 @@ impl DeckReader {
     }
 
     fn read_boundary(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
+        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
+        // previous step (vold), ignoring any value on the data line.
+        let fixed = card.params.iter().any(|p| p.name == "FIXED");
+        if fixed && amplitude.is_some() {
+            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
+        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -625,8 +639,13 @@ impl DeckReader {
                     "unsupported degree of freedom range {first}..{last}"
                 )));
             }
-            let value = data.real(3)?;
+            let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
+                if fixed && self.model.node_transforms.contains_key(&node) {
+                    return Err(data.error(format!(
+                        "FIXED on node {node} with a *TRANSFORM is not supported"
+                    )));
+                }
                 for dof in first..=last {
                     definitions.push(((node, dof as Dof), value));
                 }
@@ -636,6 +655,7 @@ impl DeckReader {
         if table.register_card() {
             if op_new {
                 table.clear();
+                self.fixed_boundaries.clear();
             }
         } else if op_new {
             print_op_new_ignored("*BOUNDARY");
@@ -644,6 +664,11 @@ impl DeckReader {
             table
                 .define(key, value, amplitude.clone())
                 .map_err(|e| card.error(e))?;
+            if fixed {
+                self.fixed_boundaries.insert(key, self.steps.len());
+            } else {
+                self.fixed_boundaries.remove(&key);
+            }
         }
         Ok(())
     }
@@ -666,6 +691,9 @@ impl DeckReader {
             }
             let count = count as usize;
             let mut terms = Vec::with_capacity(count);
+            // ccx equations.f: a node set in place of the first node repeats the equation for
+            // every node of the set (other terms unchanged).
+            let mut set_nodes = None;
             while terms.len() < count {
                 let data = lines.next().ok_or_else(|| {
                     header.error(format!(
@@ -679,24 +707,41 @@ impl DeckReader {
                     )));
                 }
                 for triple in 0..data.fields.len() / 3 {
-                    terms.push(self.equation_term(data, 3 * triple)?);
+                    let first = 3 * triple;
+                    let node = if terms.is_empty() && data.field(first).parse::<i64>().is_err() {
+                        let nodes = self.equation_set_nodes(data, first)?;
+                        let node = nodes[0];
+                        set_nodes = Some(nodes);
+                        node
+                    } else {
+                        self.equation_node(data, first)?
+                    };
+                    terms.push(equation_term(data, first, node)?);
                 }
             }
-            let terms = self.expand_transformed_terms(header, &terms)?;
-            let dependent = terms[0];
-            if self
-                .model
-                .equations
-                .iter()
-                .any(|e| (e.dependent().node, e.dependent().dof) == (dependent.node, dependent.dof))
-            {
-                return Err(header.error(format!(
-                    "node {} in direction {} is the dependent DOF of two different equations",
-                    dependent.node, dependent.dof
-                )));
+            for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
+                terms[0].node = node;
+                self.add_equation(header, &terms)?;
             }
-            self.model.equations.push(Equation { terms });
         }
+        Ok(())
+    }
+
+    fn add_equation(&mut self, header: &DataLine, terms: &[EquationTerm]) -> Result<()> {
+        let terms = self.expand_transformed_terms(header, terms)?;
+        let dependent = terms[0];
+        if self
+            .model
+            .equations
+            .iter()
+            .any(|e| (e.dependent().node, e.dependent().dof) == (dependent.node, dependent.dof))
+        {
+            return Err(header.error(format!(
+                "node {} in direction {} is the dependent DOF of two different equations",
+                dependent.node, dependent.dof
+            )));
+        }
+        self.model.equations.push(Equation { terms });
         Ok(())
     }
 
@@ -750,26 +795,25 @@ impl DeckReader {
         Ok(expanded)
     }
 
-    fn equation_term(&self, data: &DataLine, first: usize) -> Result<EquationTerm> {
-        let node_field = data.field(first);
-        if node_field.parse::<i64>().is_err() {
-            return Err(data.error(format!(
-                "node sets in *EQUATION are not supported (got {node_field})"
-            )));
-        }
+    fn equation_node(&self, data: &DataLine, first: usize) -> Result<NodeId> {
         let node = positive_id(data, first)?;
         if self.model.node(node).is_none() {
             return Err(data.error(format!("equation references undefined node {node}")));
         }
-        let dof = data.int(first + 1)?;
-        if !(1..=3).contains(&dof) {
-            return Err(data.error(format!("unsupported degree of freedom {dof} in *EQUATION")));
+        Ok(node)
+    }
+
+    fn equation_set_nodes(&self, data: &DataLine, first: usize) -> Result<Vec<NodeId>> {
+        let name = data.field(first);
+        let nodes = self
+            .model
+            .node_sets
+            .get(name)
+            .ok_or_else(|| data.error(format!("node set {name} is not defined")))?;
+        if let Some(&node) = nodes.iter().find(|&&n| self.model.node(n).is_none()) {
+            return Err(data.error(format!("equation references undefined node {node}")));
         }
-        Ok(EquationTerm {
-            node,
-            dof: dof as Dof,
-            coefficient: data.real(first + 2)?,
-        })
+        Ok(nodes.clone())
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {
@@ -804,9 +848,15 @@ impl DeckReader {
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
+        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
+        // previous step (vold), ignoring any value on the data line.
+        let fixed = card.params.iter().any(|p| p.name == "FIXED");
+        if fixed && amplitude.is_some() {
+            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
+        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -835,9 +885,15 @@ impl DeckReader {
     }
 
     fn read_dload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
         let op_new = op_new(card)?;
         let amplitude = self.amplitude_param(card)?;
+        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
+        // previous step (vold), ignoring any value on the data line.
+        let fixed = card.params.iter().any(|p| p.name == "FIXED");
+        if fixed && amplitude.is_some() {
+            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
+        }
         let mut pressures = Vec::new();
         let mut gravity = Vec::new();
         for data in &card.data {
@@ -996,16 +1052,22 @@ impl DeckReader {
     }
 
     fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let labels = file_labels(card, &["S", "E"])?;
+        let labels = file_labels(card, &["S", "E", "ERR", "NOE"])?;
         let open = step_of(&mut self.open_step, card)?;
         if !std::mem::replace(&mut open.element_file_seen, true) {
             self.files.stress = false;
             self.files.strain = false;
+            self.files.stress_error = false;
         }
         for label in labels {
             match label.as_str() {
-                "S" => self.files.stress = true,
-                _ => self.files.strain = true,
+                "S" => {
+                    self.files.stress = true;
+                    self.files.stress_error = true;
+                }
+                "E" => self.files.strain = true,
+                "ERR" => self.files.stress_error = true,
+                _ => self.files.stress_error = false,
             }
         }
         Ok(())
@@ -1031,6 +1093,7 @@ impl DeckReader {
                 step_time,
                 end_time,
             ),
+            fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads.concentrated_loads.values_at_step_end(
                 &self.amplitudes,
                 step_time,
@@ -1216,6 +1279,18 @@ fn print_op_new_ignored(keyword: &str) {
 }
 
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`.
+fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<EquationTerm> {
+    let dof = data.int(first + 1)?;
+    if !(1..=3).contains(&dof) {
+        return Err(data.error(format!("unsupported degree of freedom {dof} in *EQUATION")));
+    }
+    Ok(EquationTerm {
+        node,
+        dof: dof as Dof,
+        coefficient: data.real(first + 2)?,
+    })
+}
+
 fn file_labels(card: &Card, supported: &[&str]) -> Result<Vec<String>> {
     card.check_params(&["GLOBAL"])?;
     global_param(card, true)?;

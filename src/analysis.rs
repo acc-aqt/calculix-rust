@@ -1,11 +1,13 @@
 //! Linear static step: assembly with eliminated constraints, solve, reaction forces,
 //! stress recovery.
 
+use std::collections::HashMap;
+
 use crate::constraints::{Affine, DofMap};
 use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Elastic, Element, Model, Step, to_global};
+use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
@@ -23,6 +25,35 @@ pub struct IntegrationPointResult {
     pub stress: [f64; 6],
     /// Tensor shear components (ccx `eei`), not engineering shear.
     pub strain: [f64; 6],
+}
+
+/// Values of `*BOUNDARY,FIXED` DOFs (ccx bounadd.f: the displacement at the end of the step
+/// before the one defining them), kept while later steps still refer to them.
+#[derive(Default)]
+pub struct FixedDisplacements {
+    finished_steps: usize,
+    previous: Vec<[f64; 3]>,
+    values: HashMap<((NodeId, Dof), usize), f64>,
+}
+
+impl FixedDisplacements {
+    /// Fills in the prescribed values of the step's FIXED DOFs.
+    pub fn apply(&mut self, step: &mut Step) {
+        let previous = &self.previous;
+        for (&key, &source) in &step.fixed_displacements {
+            debug_assert!(source <= self.finished_steps);
+            let value = *self
+                .values
+                .entry((key, source))
+                .or_insert_with(|| previous.get(key.0).map_or(0.0, |u| u[key.1 - 1]));
+            step.prescribed_displacements.insert(key, value);
+        }
+    }
+
+    pub fn finish_step(&mut self, displacements: &[[f64; 3]]) {
+        self.finished_steps += 1;
+        self.previous = displacements.to_vec();
+    }
 }
 
 pub fn solve_static_step(

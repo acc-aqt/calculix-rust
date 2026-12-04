@@ -253,10 +253,13 @@ pub struct FileRequests {
     pub displacement_local: bool,
     /// `GLOBAL=NO` on the card requesting RF.
     pub reaction_force_local: bool,
-    /// `*EL FILE` S; also requests the stress error estimate (ERROR block), as in ccx.
+    /// `*EL FILE` S.
     pub stress: bool,
     /// `*EL FILE` E.
     pub strain: bool,
+    /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
+    /// by NOE, label by label (ccx noelfiles.f).
+    pub stress_error: bool,
 }
 
 #[derive(Debug, Default)]
@@ -265,6 +268,9 @@ pub struct Step {
     pub time_period: f64,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
     pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
+    /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements`, value to be filled in):
+    /// held at the displacement at the end of the given step (1-based; 0: zero).
+    pub fixed_displacements: BTreeMap<(NodeId, Dof), usize>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     /// Uniform face pressure per (element, 1-based face); positive pushes into the element.

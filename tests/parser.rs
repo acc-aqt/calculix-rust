@@ -164,3 +164,35 @@ fn whitelisted_keywords_are_accepted_silently() {
     assert!(run.succeeded(), "{}", run.stderr);
     assert_eq!(run.stderr, "", "whitelisted keywords must not warn");
 }
+
+#[test]
+fn data_lines_before_the_first_keyword_are_ignored_like_ccx() {
+    let plain = common::run_deck("plain", &deck("", ""));
+    let run = common::run_deck("lead", &format!(">**\njunk,1,2\n{}", deck("", "")));
+    assert!(run.succeeded(), "{}", run.stderr);
+    assert_eq!(run.dat_text(), plain.dat_text());
+}
+
+#[test]
+fn equation_with_a_node_set_as_first_term_repeats_it_for_every_node_like_ccx() {
+    let explicit = deck("*EQUATION\n2\n7,3,1.,3,3,-1.\n2\n6,3,1.,3,3,-1.\n", "");
+    let with_set = deck("*NSET,NSET=TOP\n7,6\n*EQUATION\n2\nTOP,3,1.,3,3,-1.\n", "");
+    let reference = common::run_deck("explicit", &explicit);
+    assert!(reference.succeeded(), "{}", reference.stderr);
+    let run = common::run_deck("eqset", &with_set);
+    assert!(run.succeeded(), "{}", run.stderr);
+    assert_eq!(run.dat_text(), reference.dat_text());
+}
+
+#[test]
+fn elastic_type_values_match_by_ccx_prefix() {
+    let text = std::fs::read_to_string(common::repo_path("tests/decks/c3d8_ortho_orientation.inp"))
+        .unwrap();
+    let ortho = common::run_deck("ortho", &text);
+    let run = common::run_deck(
+        "orthotropic",
+        &text.replace("TYPE=ORTHO", "TYPE=ORTHOTROPIC"),
+    );
+    assert!(run.succeeded(), "{}", run.stderr);
+    assert_eq!(run.dat_text(), ortho.dat_text());
+}
