@@ -41,7 +41,7 @@ def build(kind, seed):
         key = ("m",) + tuple(sorted((p, q)))
         if key not in ids:
             a, b = corners[p], corners[q]
-            xyz = tuple((u + v) / 2 + rng.uniform(-0.02, 0.02) for u, v in zip(a, b))
+            xyz = tuple((u + v) / 2 + rng.uniform(-0.02, 0.02) for u, v in zip(a, b, strict=True))
             if p[0] == 0 and q[0] == 0:
                 xyz = (0.0,) + xyz[1:]
         return node(key, xyz if key not in ids else None)

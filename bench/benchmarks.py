@@ -101,7 +101,7 @@ class Cantilever(Benchmark):
     KAPPA = 5.0 / 6.0
 
     @property
-    def I(self):
+    def inertia(self):
         return self.B * self.H**3 / 12
 
     @property
@@ -109,14 +109,19 @@ class Cantilever(Benchmark):
         return self.E / 2
 
     def root_ux(self, y):
-        c, P, I, G = self.H / 2, self.P, self.I, self.G
-        return P * (c * c * y - y**3 / 3) / (2 * I * G) - y * P / (self.KAPPA * G * self.H * self.B)
+        c, P, inertia, G = self.H / 2, self.P, self.inertia, self.G
+        return P * (c * c * y - y**3 / 3) / (2 * inertia * G) - y * P / (
+            self.KAPPA * G * self.H * self.B
+        )
 
     def exact(self):
-        tip = self.P * self.L**3 / (3 * self.E * self.I) + self.P * self.L / (
+        tip = self.P * self.L**3 / (3 * self.E * self.inertia) + self.P * self.L / (
             self.KAPPA * self.G * self.H * self.B
         )
-        return {"tip_deflection": tip, "root_stress": -self.P * self.L * (self.H / 2) / self.I}
+        return {
+            "tip_deflection": tip,
+            "root_stress": -self.P * self.L * (self.H / 2) / self.inertia,
+        }
 
     def case(self, kind, level):
         L, H, B = self.L, self.H, self.B
@@ -128,7 +133,7 @@ class Cantilever(Benchmark):
         loads = traction_forces(
             m,
             m.faces_where(lambda x, y, z: _close(x, L)),
-            lambda x, y, z: (0.0, self.P * (c * c - y * y) / (2 * self.I), 0.0),
+            lambda x, y, z: (0.0, self.P * (c * c - y * y) / (2 * self.inertia), 0.0),
         )
         lines = [
             f"** Timoshenko cantilever, {kind}, level {level}: exact root displacement, "
@@ -334,7 +339,7 @@ class Lame(Benchmark):
         stress = outputs.frd_field(frd, "STRESS")
         angles = case.probes["angles"]
         ur = sr = st = 0.0
-        for (n,), row in zip(disp.ids, disp.rows):
+        for (n,), row in zip(disp.ids, disp.rows, strict=True):
             ur += row[0] * math.cos(angles[n]) + row[1] * math.sin(angles[n])
         for n, t in angles.items():
             sxx, syy, _, sxy = stress[n][:4]

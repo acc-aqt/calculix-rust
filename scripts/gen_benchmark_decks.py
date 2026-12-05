@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bench"))
-from benchmarks import BENCHMARKS  # noqa: E402
+from benchmarks import BENCHMARKS
 
 DECKS = [
     ("cantilever", "C3D8", 2),

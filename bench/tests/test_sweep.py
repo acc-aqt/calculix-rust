@@ -1,8 +1,7 @@
 """Size-sweep decks for the performance harness (bench/sweep.py)."""
 
-import pytest
-
 import mesh
+import pytest
 import sweep
 
 

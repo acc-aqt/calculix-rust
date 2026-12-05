@@ -101,13 +101,15 @@ def compare(actual, reference):
     """None if equal within the gate, else a message naming the first offending block."""
     if [b.title for b in actual] != [b.title for b in reference]:
         return f"block structure differs: {[b.title for b in actual]} vs {[b.title for b in reference]}"
-    for a, b in zip(actual, reference):
+    for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return f"{a.title}: rows differ"
         scale = max((abs(v) for row in b.rows for v in row), default=0.0)
         tol = REL * scale + ABS
-        for ident, ra, rb, ua, ub in zip(a.ids, a.rows, b.rows, a.last_digit, b.last_digit):
-            for va, vb, da, db in zip(ra, rb, ua, ub):
+        for ident, ra, rb, ua, ub in zip(
+            a.ids, a.rows, b.rows, a.last_digit, b.last_digit, strict=True
+        ):
+            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
                 if not math.isfinite(va) or abs(va - vb) > tol + max(da, db):
                     return f"{a.title}: row {ident}: {va} vs {vb} (tolerance {tol:.3g})"
     return None
@@ -119,13 +121,13 @@ def gate_ratio(actual, reference):
     if [b.title for b in actual] != [b.title for b in reference]:
         return math.inf
     worst = 0.0
-    for a, b in zip(actual, reference):
+    for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
         scale = max((abs(v) for row in b.rows for v in row), default=0.0)
         tol = REL * scale + ABS
-        for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit):
-            for va, vb, da, db in zip(ra, rb, ua, ub):
+        for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
+            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
                 if not math.isfinite(va):
                     return math.inf
                 worst = max(worst, abs(va - vb) / (tol + max(da, db)))
@@ -136,7 +138,7 @@ def frd_field(blocks, name, step=1):
     """{node: row} of the result block `name` (e.g. 'STRESS') in `step`."""
     for block in blocks:
         if block.title == f"step {step} {name}":
-            return {i[0]: row for i, row in zip(block.ids, block.rows)}
+            return {i[0]: row for i, row in zip(block.ids, block.rows, strict=True)}
     raise KeyError(f"no {name} block for step {step}")
 
 

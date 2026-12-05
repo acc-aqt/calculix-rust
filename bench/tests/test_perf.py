@@ -7,9 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 import perf
+import pytest
 
 BENCH = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(

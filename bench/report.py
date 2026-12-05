@@ -27,17 +27,16 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.ticker import NullFormatter  # noqa: E402
-
-import outputs  # noqa: E402
-from ccx_binary import DEFAULT_CCX, ccx_version  # noqa: E402
+import matplotlib.pyplot as plt
+import outputs
+from ccx_binary import DEFAULT_CCX, ccx_version
+from matplotlib.ticker import NullFormatter
 
 REPO = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable
@@ -133,7 +132,7 @@ def collect_environment(ccx):
         commit += " (with uncommitted solver changes)"
     memory = number(command_output(["sysctl", "-n", "hw.memsize"]))
     return {
-        "measured (date)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "measured (date)": datetime.now(UTC).isoformat(timespec="seconds"),
         "ccx-rs commit": commit,
         "ccx version": f"CalculiX {version} ({ccx})"
         if (version := ccx_version(ccx))
@@ -342,7 +341,7 @@ def plot_convergence(benchmark, rows, path):
                 )
                 if series:
                     colour, marker = ELEMENT_STYLE[kind]
-                    series_line(ax, *zip(*series), colour, marker, kind)
+                    series_line(ax, *zip(*series, strict=True), colour, marker, kind)
             if ax.lines:
                 ax.set_xscale("log")
                 ax.set_yscale("log")
@@ -392,9 +391,9 @@ def plot_accuracy_delta(rows, path):
         ax.set_ylabel("gate ratio")
     for index in range(len(benchmarks), grid_rows * cols):
         axes[index // cols][index % cols].set_visible(False)
-    handles, labels = {}, {}
+    handles = {}
     for ax in fig.axes:
-        for handle, label in zip(*ax.get_legend_handles_labels()):
+        for handle, label in zip(*ax.get_legend_handles_labels(), strict=True):
             handles.setdefault(label, handle)
     fig.legend(
         list(handles.values()),
@@ -435,7 +434,7 @@ def plot_perf_grid(perf, value, ylabel, title, subtitle, path):
             for solver, (colour, marker, label) in SOLVER_STYLE.items():
                 points = perf_series(perf, solver, t, kind, value)
                 if points:
-                    series_line(ax, *zip(*points), colour, marker, label)
+                    series_line(ax, *zip(*points, strict=True), colour, marker, label)
                     x, y = points[-1]
                     ax.annotate(
                         f"{y:.3g}",
@@ -491,7 +490,7 @@ def plot_phases(perf, path):
             linewidth=1.5,
             label=phase,
         )
-        left = [a + b for a, b in zip(left, widths)]
+        left = [a + b for a, b in zip(left, widths, strict=True)]
     for y, total in enumerate(number(r["total"]) for r in rows):
         ax.annotate(
             f"{total:.3g} s",
@@ -538,7 +537,7 @@ def plot_speedup(perf, path):
             if points:
                 x, y = points[-1]
                 label = f"{kind} ({y:.2f}x at {x:,} DOF)"
-                series_line(ax, *zip(*points), SLOTS[k], "os"[k % 2], label)
+                series_line(ax, *zip(*points, strict=True), SLOTS[k], "os"[k % 2], label)
         ax.set_xscale("log")
         ax.set_ylim(bottom=0)
         ax.set_xlabel("degrees of freedom")
@@ -806,7 +805,7 @@ def performance_section(perf, plots):
     header = ["case", "DOF"]
     for t in threads:
         header += [f"ccx {t}t", f"ccx-rs {t}t", f"speed-up {t}t"]
-    header += [f"RSS ccx 1t (MB)", f"RSS ccx-rs 1t (MB)"]
+    header += ["RSS ccx 1t (MB)", "RSS ccx-rs 1t (MB)"]
     body = []
     for r in perf_cases(perf):
         line = [r["case"], f"{int(r['dofs']):,}"]
@@ -1037,7 +1036,7 @@ def environment_section(environment, perf):
                 f"{min(loads):.2f}-{max(loads):.2f}",
             ]
         )
-    rows.append(["report date", datetime.now(timezone.utc).isoformat(timespec="seconds")])
+    rows.append(["report date", datetime.now(UTC).isoformat(timespec="seconds")])
     return ["## Environment", "", table(["item", "value"], rows)]
 
 

@@ -30,14 +30,14 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from regenerate_references import (  # noqa: E402
+from regenerate_references import (
     EXPECTED_VERSION,
     REPO,
     store_reference,
 )
 
 sys.path.insert(0, str(REPO / "bench"))
-from ccx_binary import DEFAULT_CCX, ccx_version  # noqa: E402
+from ccx_binary import DEFAULT_CCX, ccx_version
 
 SUITE_DIR = REPO / "tests" / "suite"
 DECKS = SUITE_DIR / "decks"

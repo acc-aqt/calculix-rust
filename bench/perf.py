@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import outputs
@@ -203,7 +203,7 @@ def measure(case, kind, source, deck, args, write_row):
                     max_s=f"{result['max']:.4f}",
                     times_s=";".join(f"{t:.4f}" for t in result["times"]),
                 )
-            row["date"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            row["date"] = datetime.now(UTC).isoformat(timespec="seconds")
             write_row(row)
             print(
                 f"{case:>14} {solver:>6} t={threads:<3} verified={row['verified'][:60]} "

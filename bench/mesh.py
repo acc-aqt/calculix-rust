@@ -94,7 +94,9 @@ class Mesh:
 
     def node_at(self, point, tol=1e-9):
         hits = [
-            n for n, xyz in self.nodes.items() if all(abs(a - b) <= tol for a, b in zip(xyz, point))
+            n
+            for n, xyz in self.nodes.items()
+            if all(abs(a - b) <= tol for a, b in zip(xyz, point, strict=True))
         ]
         if len(hits) != 1:
             raise ValueError(f"expected one node at {point}, found {len(hits)}")
@@ -141,15 +143,18 @@ def block(kind, divisions, size, origin=(0.0, 0.0, 0.0), mapping=None):
         for corners, edges in CELL_SPLITS[family]:
             keys = [(2 * (i + a), 2 * (j + b), 2 * (k + c)) for a, b, c in corners]
             if quadratic:
-                keys += [tuple((p + q) // 2 for p, q in zip(keys[s], keys[t])) for s, t in edges]
+                keys += [
+                    tuple((p + q) // 2 for p, q in zip(keys[s], keys[t], strict=True))
+                    for s, t in edges
+                ]
             cells.append(keys)
 
     used = sorted({key for cell in cells for key in cell}, key=lambda q: (q[2], q[1], q[0]))
     ids = {key: n for n, key in enumerate(used, 1)}
-    spacing = [s / (2 * d) for s, d in zip(size, divisions)]
+    spacing = [s / (2 * d) for s, d in zip(size, divisions, strict=True)]
     mesh = Mesh(kind)
     for key, n in ids.items():
-        xyz = tuple(o + q * h for o, q, h in zip(origin, key, spacing))
+        xyz = tuple(o + q * h for o, q, h in zip(origin, key, spacing, strict=True))
         mesh.nodes[n] = tuple(mapping(xyz)) if mapping else xyz
     mesh.elements = [[ids[key] for key in cell] for cell in cells]
     return mesh

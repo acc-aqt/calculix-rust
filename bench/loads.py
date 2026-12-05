@@ -56,12 +56,12 @@ def _tri_shapes(xi, eta, n):
 def _points(n):
     """(xi, eta, weight, shape function) on the face's parent domain."""
     if n in (4, 8):
-        for a, wa in zip(_G, _W):
-            for b, wb in zip(_G, _W):
+        for a, wa in zip(_G, _W, strict=True):
+            for b, wb in zip(_G, _W, strict=True):
                 yield a, b, wa * wb, _quad_shapes
     else:  # collapsed (Duffy) square -> triangle
-        for a, wa in zip(_G, _W):
-            for b, wb in zip(_G, _W):
+        for a, wa in zip(_G, _W, strict=True):
+            for b, wb in zip(_G, _W, strict=True):
                 u, v = (1 + a) / 2, (1 + b) / 2
                 yield u * (1 - v), v, wa * wb * (1 - v) / 4, _tri_shapes
 
@@ -76,6 +76,6 @@ def traction_forces(mesh, faces, traction):
             N, dxi, deta = shapes(xi, eta, count)
             area = np.linalg.norm(np.cross(dxi @ xyz, deta @ xyz))
             t = np.asarray(traction(*(N @ xyz)))
-            for n, value in zip(face.nodes, N):
+            for n, value in zip(face.nodes, N, strict=True):
                 forces[n] += value * t * area * w
     return dict(forces)
