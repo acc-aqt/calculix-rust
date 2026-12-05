@@ -214,6 +214,13 @@ def test_tolerance_decisions_come_from_the_notes_file(tmp_path):
     assert "last printed digit" not in text
 
 
+def test_dev_vs_2_24_entries_come_from_the_notes_file(tmp_path):
+    text, _ = generate(tmp_path)
+    dev = section(text, "CalculiX development source vs ccx 2.24")
+    assert "- **Fixture header**: The development source writes \\*DEV; 2.24 writes 2.24." in dev
+    assert "C3D20R" not in dev
+
+
 def test_report_documents_gate_decisions_dev_differences_and_perf_scope(tmp_path):
     text, _ = generate(tmp_path, fixture_notes=False)  # docs/ccx-notes.toml
     agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]

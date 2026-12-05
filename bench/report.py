@@ -57,24 +57,6 @@ LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6"]
 QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15"]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
-# Where the CalculiX development source (the formulation reference) and the ccx 2.24 binary
-# (the output reference) differ. ccx-rs is judged against 2.24 output.
-DEV_DIFFERENCES = [
-    ("Reference outputs", "the test suite's *.dat.ref / *.frd.ref files come from the "
-     "development branch. They are not used: every reference (tests/reference, "
-     "tests/suite/reference, the benchmark runs) is regenerated with the ccx 2.24 binary."),
-    (".frd VERSION header", "the development source (frd.c) writes \"1UVERSION Version "
-     "DEVELOPMENT\"; the 2.24 binary writes \"Version 2.24\" on a shorter (65-character) line. "
-     "ccx-rs writes \"ccx-rs x.y.z\" (see Run stamps below); the comparison skips the line."),
-    ("C3D8R / C3D20R in the .frd", "ccx 2.24 writes C3D8R and C3D20R as ordinary frd type-1 / "
-     "type-4 elements with their own nodes, without expanding them into other element "
-     "representations. ccx-rs follows the 2.24 binary (verified on the element-type decks), not "
-     "the development source."),
-    ("Empty sets with a section", "test deck opt2 gives a *SOLID SECTION to empty *ELSETs: "
-     "the development source errors (\"set not defined\"), ccx 2.24 runs with section-less "
-     "elements. ccx-rs follows the development source and rejects the deck (see below)."),
-]
-
 # ---------------------------------------------------------------- inputs
 
 def read_notes(path):
@@ -727,7 +709,7 @@ def differences_section(notes):
     out = ["## CalculiX development source vs ccx 2.24", "",
            "ccx-rs follows the development source for formulations and is judged against ccx "
            "2.24 output. Where the two differ:", ""]
-    out += [f"- **{title}**: {text}" for title, text in DEV_DIFFERENCES]
+    out += entry_lines(notes["dev_vs_2_24"])
     out += ["", "## Deliberate behavioural differences from ccx 2.24", "",
             table(["What", "ccx 2.24", "ccx-rs", "Why"],
                   [[markdown(d[key]) for key in ("what", "ccx", "ccx_rs", "why")]
