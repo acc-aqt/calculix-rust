@@ -1,9 +1,11 @@
 # ccx-rs
 
 ccx-rs is a Rust reimplementation of [CalculiX CrunchiX](http://www.calculix.de/) (`ccx`), the
-finite element solver. It reads the same input decks and writes the same `.dat` and `.frd` result
-files. It covers linear static analysis with solid elements. Its output is checked against
-ccx 2.24 on CalculiX's own test decks, on analytical solutions and on NAFEMS benchmarks.
+finite element solver. ccx-rs is an independent project. It is not affiliated with or endorsed by
+the CalculiX authors (Guido Dhondt, Klaus Wittig). It reads the same input decks and writes the
+same `.dat` and `.frd` result files. It covers linear static analysis with solid elements. Its
+output is checked against ccx 2.24 on CalculiX's own test decks, on analytical solutions and on
+NAFEMS benchmarks.
 
 ccx-rs is also a demo project, developed by an AI-agent [software factory](AGENTS.md#software-factory).
 

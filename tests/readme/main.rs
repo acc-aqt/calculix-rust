@@ -251,3 +251,30 @@ fn intro_links_to_the_software_factory() {
         "AGENTS.md should have a `## Software factory` heading for the README link"
     );
 }
+
+#[test]
+fn intro_says_the_project_is_not_affiliated_with_calculix() {
+    let readme = read("README.md");
+    let intro = readme.split("\n## ").next().unwrap();
+    let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        intro.contains(
+            "ccx-rs is an independent project. It is not affiliated with or endorsed by the \
+             CalculiX authors (Guido Dhondt, Klaus Wittig)."
+        ),
+        "the README intro should say ccx-rs is unofficial"
+    );
+}
+
+#[test]
+fn agents_md_tracks_issues_on_the_renamed_repo() {
+    let agents = read("AGENTS.md");
+    let tracker = agents
+        .lines()
+        .find(|line| line.starts_with("Issues are tracked in GitHub Issues on "))
+        .expect("AGENTS.md should say where issues are tracked");
+    assert!(
+        tracker.contains("`acc-aqt/ccx-rs`"),
+        "AGENTS.md should track issues on the renamed repo acc-aqt/ccx-rs: {tracker}"
+    );
+}
