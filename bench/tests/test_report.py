@@ -128,6 +128,10 @@ def generate(tmp_path, fixture_notes=True, **kwargs):
     return report.read_text(), report.parent
 
 
+def section(text, heading):
+    return text.split(f"## {heading}")[1].split("\n## ")[0]
+
+
 def table_rows(text, first_cell):
     return [line for line in text.splitlines() if line.startswith(f"| {first_cell} ")]
 
@@ -165,8 +169,8 @@ def test_soft_goal_met_when_ccx_rs_single_thread_is_not_slower_at_100k_dof(tmp_p
 def test_soft_goal_shortfall_names_the_case_and_its_dominant_phase(tmp_path):
     text, _ = generate(tmp_path, ccx_rs_100k_1t=26.0)
     assert "Soft goal: **NOT MET**" in text
-    section = text.split("## Soft performance goal")[1].split("\n## ")[0]
-    shortfall = section.split("Soft goal: **NOT MET**")[1]
+    goal = section(text, "Soft performance goal")
+    shortfall = goal.split("Soft goal: **NOT MET**")[1]
     assert "C3D10_100k" in shortfall and "2.00x" in shortfall and "factorize" in shortfall
 
 
@@ -188,13 +192,9 @@ def test_performance_table_shows_median_and_min_max_spread(tmp_path):
 
 def test_accuracy_delta_plot_is_linked_from_the_agreement_section(tmp_path):
     text, folder = generate(tmp_path)
-    agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]
+    agreement = section(text, "Agreement between ccx-rs and ccx 2.24")
     assert "](plots/accuracy_delta.png)" in agreement
     assert (folder / "plots/accuracy_delta.png").read_bytes()[:4] == b"\x89PNG"
-
-
-def section(text, heading):
-    return text.split(f"## {heading}")[1].split("\n## ")[0]
 
 
 def test_deliberate_differences_are_the_report_tagged_entries_of_the_notes_file(tmp_path):
@@ -223,19 +223,19 @@ def test_dev_vs_2_24_entries_come_from_the_notes_file(tmp_path):
 
 def test_report_documents_gate_decisions_dev_differences_and_perf_scope(tmp_path):
     text, _ = generate(tmp_path, fixture_notes=False)  # docs/ccx-notes.toml
-    agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]
+    agreement = section(text, "Agreement between ccx-rs and ccx 2.24")
     assert "last printed digit" in agreement and "6 significant digits" in agreement
     assert "TOTALS" in agreement and "RF" in agreement
-    dev = text.split("## CalculiX development source vs ccx 2.24")[1].split("\n## ")[0]
+    dev = section(text, "CalculiX development source vs ccx 2.24")
     assert "VERSION" in dev and "C3D20R" in dev
-    performance = text.split("## Performance")[1].split("\n## ")[0]
+    performance = section(text, "Performance")
     assert "C3D10 and C3D20R" in performance and "not timed" in performance
     assert "1M DOF" in performance and "calculix-models" in performance
 
 
 def test_environment_metadata_is_recorded(tmp_path):
     text, _ = generate(tmp_path)
-    environment = text.split("## Environment")[1].split("\n## ")[0]
+    environment = section(text, "Environment")
     for key in ("ccx version", "ccx-rs commit", "machine", "cores", "memory", "threads",
                 "load average", "date"):
         assert key in environment.lower(), key
