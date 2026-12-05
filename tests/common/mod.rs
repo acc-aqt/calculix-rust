@@ -2,6 +2,7 @@
 
 pub mod dat;
 pub mod frd;
+pub mod in_memory;
 pub mod patch;
 
 /// The spec's accuracy gate: a block passes if `max|a-b| <= gate_tolerance(max|b|)`.

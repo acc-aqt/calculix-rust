@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use ccx_rs::{DeckSource, StepResult};
+use ccx_rs::StepResult;
 
 pub const E: f64 = 1000.0;
 /// Uniaxial stress applied on the face x=1 by the uniaxial patch tests.
@@ -165,9 +165,7 @@ pub fn assert_patch_is_exact(
 }
 
 fn solve(deck: &str) -> StepResult {
-    let source = DeckSource::in_memory([("patch.inp", deck)]);
-    let analysis = ccx_rs::analyze(&source, "patch.inp")
-        .unwrap_or_else(|e| panic!("patch deck fails: {e}\n{deck}"));
+    let analysis = super::in_memory::succeeded(super::in_memory::analyze("patch.inp", deck));
     let [step] = <[_; 1]>::try_from(analysis.steps).expect("one step");
     step.result
 }
