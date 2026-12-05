@@ -6,11 +6,13 @@ use ccx_rs::{ElementType, Handling, KEYWORDS};
 
 use crate::decks::{self, Deck};
 use crate::inventory::{Inventory, Item, keyword_key};
+use crate::notes::{self, Notes};
 
 pub struct Inputs {
     pub inventory: Inventory,
     pub decks: Vec<Deck>,
     pub classification: Classification,
+    pub notes: Notes,
 }
 
 impl Inputs {
@@ -19,6 +21,7 @@ impl Inputs {
             inventory: Inventory::load(),
             decks: decks::load(),
             classification: Classification::load(),
+            notes: Notes::load(),
         }
     }
 }
@@ -52,6 +55,7 @@ impl Classification {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Supported,
+    Partial,
     AcceptedNoEffect,
     NotSupported,
 }
@@ -60,9 +64,17 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Status::Supported => "Supported",
+            Status::Partial => "Partial",
             Status::AcceptedNoEffect => "Accepted (no effect)",
             Status::NotSupported => "Not supported",
         })
+    }
+}
+
+impl Status {
+    /// Supported, fully or partially.
+    pub fn is_supported(self) -> bool {
+        matches!(self, Status::Supported | Status::Partial)
     }
 }
 
@@ -73,29 +85,37 @@ pub enum Kind {
     Keyword,
 }
 
-/// One line of an inventory table. `source` is set for items missing from the manual's lists.
+/// One line of an inventory table. `source` is set for items missing from the manual's lists;
+/// `partial` when the notes file marks the item partial.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub kind: Kind,
     pub name: String,
     pub source: Option<String>,
+    pub partial: bool,
 }
 
 impl Row {
-    fn new(kind: Kind, item: &Item) -> Self {
+    fn new(kind: Kind, item: &Item, notes: &Notes) -> Self {
         Row {
             kind,
             name: item.name.clone(),
             source: item.source.clone(),
+            partial: notes.items.get(&item.name).is_some_and(|n| n.partial),
         }
     }
 
-    /// Handled keywords and element types are Supported, skipped keywords are Accepted (no
-    /// effect), anything else is Not supported. A procedure follows the keyword rule.
+    /// Handled keywords and element types are Supported, or Partial if the notes say so;
+    /// skipped keywords are Accepted (no effect); anything else is Not supported. A procedure
+    /// follows the keyword rule.
     pub fn status(&self) -> Status {
-        match self.kind {
+        let status = match self.kind {
             Kind::Element => element_status(&self.name),
             Kind::Procedure | Kind::Keyword => keyword_status(&keyword_key(&self.name)),
+        };
+        match status {
+            Status::Supported if self.partial => Status::Partial,
+            status => status,
         }
     }
 }
@@ -135,6 +155,7 @@ fn columns(inputs: &Inputs) -> Vec<Column<'_>> {
         Column::new("Name", name_cell),
         Column::new("Status", |row| row.status().to_string()),
     ];
+    columns.extend(notes::columns(inputs));
     columns.extend(decks::columns(inputs));
     columns
 }
@@ -153,9 +174,12 @@ pub struct Tables {
 impl Tables {
     /// The inventory rows, plus keywords that ccx-rs skips but CalculiX does not know (the bare
     /// `*` card excepted), each table sorted by name.
-    pub fn new(inventory: &Inventory) -> Self {
+    pub fn new(inventory: &Inventory, notes: &Notes) -> Self {
         let rows = |kind, items: &[Item]| -> Vec<Row> {
-            items.iter().map(|item| Row::new(kind, item)).collect()
+            items
+                .iter()
+                .map(|item| Row::new(kind, item, notes))
+                .collect()
         };
         let mut keywords = rows(Kind::Keyword, &inventory.keywords);
         let known: Vec<String> = inventory.keywords.iter().map(Item::key).collect();
@@ -166,7 +190,7 @@ impl Tables {
                 name: k.name.to_string(),
                 source: Some("ccx-rs".to_string()),
             });
-        keywords.extend(ccx_rs_only.map(|item| Row::new(Kind::Keyword, &item)));
+        keywords.extend(ccx_rs_only.map(|item| Row::new(Kind::Keyword, &item, notes)));
         let mut tables = Tables {
             procedures: rows(Kind::Procedure, &inventory.procedures),
             elements: rows(Kind::Element, &inventory.elements),
@@ -181,11 +205,18 @@ impl Tables {
         }
         tables
     }
+
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.procedures
+            .iter()
+            .chain(&self.elements)
+            .chain(&self.keywords)
+    }
 }
 
 /// The whole generated region, markers included.
 pub fn region(inputs: &Inputs) -> String {
-    let tables = Tables::new(&inputs.inventory);
+    let tables = Tables::new(&inputs.inventory, &inputs.notes);
     let columns = columns(inputs);
     let mut out = String::from("## Migration status\n\n");
     out += &headline(inputs, &tables);
@@ -193,6 +224,7 @@ pub fn region(inputs: &Inputs) -> String {
     out += &table(&tables.procedures, &columns);
     out += &details("Element types", &tables.elements, &columns);
     out += &details("Keywords", &tables.keywords, &columns);
+    out += &notes::differences_section(&inputs.notes);
     out += &footnote(inputs);
     crate::wrap_region(&out)
 }
@@ -201,23 +233,32 @@ fn headline(inputs: &Inputs, tables: &Tables) -> String {
     let total = inputs.classification.decks.len();
     let in_scope = inputs.classification.in_scope;
     let accepted = count(&tables.keywords, Status::AcceptedNoEffect);
+    let partial = count(&tables.keywords, Status::Partial);
     format!(
         "**{in_scope} of {total} CalculiX test decks** ({:.1}%) are in scope: ccx-rs runs them and \
          their output is compared with ccx 2.24.\n\n\
          Supported: {} of {} analysis procedures, {} of {} element types and {} of {} keywords \
-         ({accepted} more keywords are accepted but have no effect).\n\n",
+         ({partial} of them partially; {accepted} more keywords are accepted but have no \
+         effect).\n\n",
         100.0 * in_scope as f64 / total as f64,
-        count(&tables.procedures, Status::Supported),
+        supported(&tables.procedures),
         tables.procedures.len(),
-        count(&tables.elements, Status::Supported),
+        supported(&tables.elements),
         tables.elements.len(),
-        count(&tables.keywords, Status::Supported),
+        supported(&tables.keywords),
         tables.keywords.len(),
     )
 }
 
 fn count(rows: &[Row], status: Status) -> usize {
     rows.iter().filter(|row| row.status() == status).count()
+}
+
+/// Rows that are Supported or Partial.
+fn supported(rows: &[Row]) -> usize {
+    rows.iter()
+        .filter(|row| row.status().is_supported())
+        .count()
 }
 
 fn table(rows: &[Row], columns: &[Column]) -> String {
@@ -233,7 +274,7 @@ fn table(rows: &[Row], columns: &[Column]) -> String {
 fn details(title: &str, rows: &[Row], columns: &[Column]) -> String {
     format!(
         "<details>\n<summary>{title}: {} of {} supported</summary>\n\n{}</details>\n\n",
-        count(rows, Status::Supported),
+        supported(rows),
         rows.len(),
         table(rows, columns)
     )

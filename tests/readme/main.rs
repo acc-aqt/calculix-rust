@@ -6,6 +6,7 @@
 mod decks;
 mod evidence;
 mod inventory;
+mod notes;
 mod refresh;
 mod render;
 
@@ -81,18 +82,63 @@ fn deck_summary_covers_every_classified_deck() {
 }
 
 #[test]
+fn every_note_names_an_inventory_item() {
+    let inputs = inputs();
+    let tables = render::Tables::new(&inputs.inventory, &inputs.notes);
+    let unknown: Vec<&str> = inputs
+        .notes
+        .items
+        .keys()
+        .filter(|name| tables.rows().all(|row| &row.name != *name))
+        .map(String::as_str)
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "{} has notes for items that are not in the inventory tables: {unknown:?}",
+        notes::PATH
+    );
+}
+
+#[test]
+fn accepted_keywords_have_a_reason_and_only_supported_items_are_partial() {
+    let inputs = inputs();
+    let tables = render::Tables::new(&inputs.inventory, &inputs.notes);
+    let note = |row: &render::Row| inputs.notes.items.get(&row.name);
+    let without_reason: Vec<&str> = tables
+        .rows()
+        .filter(|row| row.status() == render::Status::AcceptedNoEffect && note(row).is_none())
+        .map(|row| row.name.as_str())
+        .collect();
+    assert!(
+        without_reason.is_empty(),
+        "Accepted (no effect) keywords without a reason in {}: {without_reason:?}",
+        notes::PATH
+    );
+    let misplaced: Vec<&str> = tables
+        .rows()
+        .filter(|row| note(row).is_some_and(|n| n.partial))
+        .filter(|row| row.status() != render::Status::Partial)
+        .map(|row| row.name.as_str())
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "{} marks items partial that ccx-rs does not support: {misplaced:?}",
+        notes::PATH
+    );
+}
+
+#[test]
 fn supported_items_are_used_by_a_compared_deck() {
-    let tables = render::Tables::new(&inputs().inventory);
+    let tables = render::Tables::new(&inputs().inventory, &inputs().notes);
     let evidence = evidence::Evidence::collect();
     let unused: Vec<&str> = tables
-        .procedures
-        .iter()
-        .chain(&tables.elements)
-        .chain(&tables.keywords)
-        .filter(|row| row.status() == render::Status::Supported)
+        .rows()
+        .filter(|row| row.status().is_supported())
         .filter(|row| match row.kind {
             render::Kind::Element => !evidence.elements.contains(&row.name),
-            _ => !evidence.keywords.contains(&inventory::keyword_key(&row.name)),
+            _ => !evidence
+                .keywords
+                .contains(&inventory::keyword_key(&row.name)),
         })
         .map(|row| row.name.as_str())
         .collect();
