@@ -2,6 +2,7 @@
 //! cross-checked against src/calinput.f) and the keyword and element sets of its test decks
 //! (test/*.inp), then rewrites docs/ccx-inventory.toml and docs/ccx-decks.toml.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
@@ -361,7 +362,8 @@ fn summarise_decks(
                 if keyword == "*" {
                     continue;
                 }
-                let name = match_keyword(keywords, keyword);
+                let name = matching_keyword(keywords, keyword)
+                    .unwrap_or_else(|| add_deck_keyword(keywords, keyword));
                 if name == "*ELEMENT"
                     && let Some(label) = fields.find_map(|f| f.strip_prefix("TYPE="))
                 {
@@ -384,8 +386,10 @@ fn summarise_decks(
         .collect()
 }
 
-fn match_keyword(keywords: &mut Vec<KeywordItem>, keyword: &str) -> String {
-    let best = keywords
+/// The inventory keyword whose longest matching literal is longest; on a tie, the
+/// alphabetically first name.
+fn matching_keyword(keywords: &[KeywordItem], keyword: &str) -> Option<String> {
+    keywords
         .iter()
         .filter_map(|k| {
             let length = k
@@ -396,10 +400,12 @@ fn match_keyword(keywords: &mut Vec<KeywordItem>, keyword: &str) -> String {
                 .max()?;
             Some((length, &k.item.name))
         })
-        .max_by_key(|&(length, _)| length);
-    if let Some((_, name)) = best {
-        return name.clone();
-    }
+        .max_by_key(|&(length, name)| (length, Reverse(name)))
+        .map(|(_, name)| name.clone())
+}
+
+/// Adds a keyword found only in the test decks to the inventory, matched exactly.
+fn add_deck_keyword(keywords: &mut Vec<KeywordItem>, keyword: &str) -> String {
     keywords.push(KeywordItem {
         item: Item {
             name: keyword.to_string(),
