@@ -4,6 +4,7 @@
 //! from the manual, the keyword parser and the test decks of that checkout.
 
 mod decks;
+mod evidence;
 mod inventory;
 mod refresh;
 mod render;
@@ -76,6 +77,29 @@ fn deck_summary_covers_every_classified_deck() {
          CCX_SOURCE=<CalculiX checkout> {REGENERATE}",
         summarised.difference(&classified).collect::<Vec<_>>(),
         classified.difference(&summarised).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn supported_items_are_used_by_a_compared_deck() {
+    let tables = render::Tables::new(&inputs().inventory);
+    let evidence = evidence::Evidence::collect();
+    let unused: Vec<&str> = tables
+        .procedures
+        .iter()
+        .chain(&tables.elements)
+        .chain(&tables.keywords)
+        .filter(|row| row.status() == render::Status::Supported)
+        .filter(|row| match row.kind {
+            render::Kind::Element => !evidence.elements.contains(&row.name),
+            _ => !evidence.keywords.contains(&inventory::keyword_key(&row.name)),
+        })
+        .map(|row| row.name.as_str())
+        .collect();
+    assert!(
+        unused.is_empty(),
+        "Supported items that no compared test deck uses (tests/suite/decks, tests/decks, the patch \
+         tests): {unused:?}. Add a deck compared with ccx 2.24 or a known solution."
     );
 }
 
