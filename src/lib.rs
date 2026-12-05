@@ -19,9 +19,9 @@ mod ordering;
 mod solver;
 mod timing;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-pub use analysis::{IntegrationPointResult, StepResult};
+pub use analysis::{IntegrationPointResult, SolvedStep, StepResult};
 use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
 pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
@@ -46,7 +46,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let input_path = format!("{job}.inp");
     let mut diagnostics = Vec::new();
     let deck = timed(&mut times.parse, || {
-        input::read_deck(&DeckSource::FileSystem, &input_path, &mut diagnostics)
+        input::read_deck(&DeckSource::file_system(), &input_path, &mut diagnostics)
     });
     print_diagnostics(&diagnostics);
     let deck = deck?;
@@ -59,24 +59,25 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut frd = timed(&mut times.write, || {
         frd::FrdWriter::new(&deck.model, &deck.heading)
     });
-    analysis::analyze(&deck, &solver, &mut times, |event, times| {
+    let mut step_writing = Duration::ZERO;
+    analysis::run_steps(&deck, &solver, &mut times, |event| {
         match event {
             StepEvent::Started(number) => {
                 println!(" STEP {number:>12}\n\n Static analysis was selected\n");
             }
-            StepEvent::Finished(outcome) => timed(&mut times.write, || {
-                let StepOutcome {
+            StepEvent::Finished(StepOutcome { step, solved }) => timed(&mut step_writing, || {
+                let SolvedStep {
                     number,
                     total_time,
-                    step,
                     result,
-                } = outcome;
+                } = solved;
                 dat::write_step(&mut dat, &deck.model, number, total_time, step, &result);
                 frd.write_step(&deck.model, number, total_time, step, &result);
             }),
         }
         Ok(())
     })?;
+    times.write += step_writing;
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
         write_file(&format!("{job}.frd"), &frd.finish())
@@ -97,18 +98,6 @@ pub struct Analysis {
     pub steps: Vec<SolvedStep>,
 }
 
-/// One solved step of [`Analysis`].
-#[derive(Debug)]
-pub struct SolvedStep {
-    /// 1-based step number.
-    pub number: usize,
-    /// Total time at the end of the step (sum of the step time periods so far).
-    pub total_time: f64,
-    /// Displacements and forces indexed by node id; integration-point results per element,
-    /// in the order the elements are defined in the deck.
-    pub result: StepResult,
-}
-
 /// Reads the deck `main` (and its `*INCLUDE` files) from `source` and solves every step,
 /// without writing files or printing anything. Fails with the error the binary would report.
 pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
@@ -116,13 +105,9 @@ pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
     let deck = input::read_deck(source, main, &mut diagnostics)?;
     let solver = FaerCholesky::new(solver_threads());
     let mut steps = Vec::new();
-    analysis::analyze(&deck, &solver, &mut PhaseTimes::default(), |event, _| {
+    analysis::run_steps(&deck, &solver, &mut PhaseTimes::default(), |event| {
         if let StepEvent::Finished(outcome) = event {
-            steps.push(SolvedStep {
-                number: outcome.number,
-                total_time: outcome.total_time,
-                result: outcome.result,
-            });
+            steps.push(outcome.solved);
         }
         Ok(())
     })?;

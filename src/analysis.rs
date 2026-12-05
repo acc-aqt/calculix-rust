@@ -31,16 +31,24 @@ pub struct IntegrationPointResult {
 }
 
 /// One solved step of the deck.
-pub struct StepOutcome<'a> {
+#[derive(Debug)]
+pub struct SolvedStep {
     /// 1-based step number.
     pub number: usize,
     /// Total time at the end of the step (sum of the step time periods so far).
     pub total_time: f64,
-    pub step: &'a Step,
+    /// Displacements and forces indexed by node id; integration-point results per element,
+    /// in the order the elements are defined in the deck.
     pub result: StepResult,
 }
 
-/// What [`analyze`] reports to its caller, step by step.
+/// A solved step together with the step as it was solved (FIXED values filled in).
+pub struct StepOutcome<'a> {
+    pub step: &'a Step,
+    pub solved: SolvedStep,
+}
+
+/// What [`run_steps`] reports to its caller, step by step.
 pub enum StepEvent<'a> {
     /// The step with this 1-based number is about to be solved.
     Started(usize),
@@ -48,32 +56,30 @@ pub enum StepEvent<'a> {
 }
 
 /// Solves the deck's steps in order, reporting each step's start and outcome to
-/// `on_event`, and adding the time per phase to `times`. Stops at the first error, from a
-/// step or from `on_event`. The deck itself is not changed.
-pub fn analyze<'a>(
-    deck: &'a Deck,
+/// `on_event`, and adding the time per solution phase to `times`. Stops at the first error,
+/// from a step or from `on_event`. The deck itself is not changed.
+pub fn run_steps(
+    deck: &Deck,
     solver: &dyn LinearSolver,
     times: &mut PhaseTimes,
-    mut on_event: impl FnMut(StepEvent<'a>, &mut PhaseTimes) -> Result<()>,
+    mut on_event: impl FnMut(StepEvent<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut fixed = FixedDisplacements::default();
     let mut total_time = 0.0;
     for (index, step) in deck.steps.iter().enumerate() {
         let number = index + 1;
-        on_event(StepEvent::Started(number), times)?;
-        let result = match fixed.resolve(step) {
-            Some(resolved) => solve_static_step(deck, &resolved, solver, times),
-            None => solve_static_step(deck, step, solver, times),
-        }?;
+        on_event(StepEvent::Started(number))?;
+        let resolved = fixed.resolve(step);
+        let step = resolved.as_ref().unwrap_or(step);
+        let result = solve_static_step(deck, step, solver, times)?;
         fixed.finish_step(&result.displacements);
         total_time += step.time_period;
-        let outcome = StepOutcome {
+        let solved = SolvedStep {
             number,
             total_time,
-            step,
             result,
         };
-        on_event(StepEvent::Finished(outcome), times)?;
+        on_event(StepEvent::Finished(StepOutcome { step, solved }))?;
     }
     Ok(())
 }
@@ -369,17 +375,17 @@ mod tests {
     /// (step number, total time, displacements) of every step of a deck in tests/decks.
     fn analyze_deck(name: &str) -> Vec<(usize, f64, Vec<[f64; 3]>)> {
         let path = format!("{}/tests/decks/{name}.inp", env!("CARGO_MANIFEST_DIR"));
-        let deck =
-            input::read_deck(&input::DeckSource::FileSystem, &path, &mut Vec::new()).unwrap();
+        let source = input::DeckSource::file_system();
+        let deck = input::read_deck(&source, &path, &mut Vec::new()).unwrap();
         let solver = FaerCholesky::new(1);
         let mut times = PhaseTimes::default();
         let mut outcomes = Vec::new();
-        analyze(&deck, &solver, &mut times, |event, _| {
-            if let StepEvent::Finished(outcome) = event {
+        run_steps(&deck, &solver, &mut times, |event| {
+            if let StepEvent::Finished(StepOutcome { solved, .. }) = event {
                 outcomes.push((
-                    outcome.number,
-                    outcome.total_time,
-                    outcome.result.displacements,
+                    solved.number,
+                    solved.total_time,
+                    solved.result.displacements,
                 ));
             }
             Ok(())
