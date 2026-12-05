@@ -1,7 +1,8 @@
 # Code quality report
 
 A survey of module boundaries, SOLID and test quality, taken on 2026-12-05 at commit `4189d41`
-(issue #24). It reports what was found; it changes no code. Which findings to act on is open.
+(issue #24). Line citations refer to that commit. It reports what was found; it changes no code.
+Which findings to act on is open.
 
 Baseline at that commit: `cargo clippy --all-targets -- -D warnings` is clean and
 `cargo test --release` passes every test.
