@@ -7,10 +7,11 @@
 #             reason the keyword has no effect (required).
 #   partial = true marks a Supported item Partial; the note then says what is missing.
 #
-# [[differences]], [[tolerance_decisions]], [[dev_vs_2_24]]: entries rendered where `render`
-#   says: "readme" (README.md), "report" (bench/REPORT.md) or both.
+# [[differences]], [[tolerance_decisions]], [[comparison_notes]], [[dev_vs_2_24]]: entries
+#   rendered where `render` says: "readme" (README.md), "report" (bench/REPORT.md) or both.
 #   differences: what / ccx (what ccx 2.24 does) / ccx_rs (what ccx-rs does) / why.
-#   tolerance_decisions, dev_vs_2_24: title / text.
+#   tolerance_decisions, comparison_notes (how specific outputs are compared), dev_vs_2_24:
+#   title / text.
 
 # ------------------------------------------------------------------ partially supported items
 
@@ -182,13 +183,6 @@ ccx_rs = "Resolves them by Gauss-Jordan elimination like the cascade; a dependen
 why = "The substituted coefficient is arbitrary and makes the constraint meaningless."
 
 [[differences]]
-render = ["report"]
-what = "ERROR block in the .frd"
-ccx = "Writes the stress error estimate as an ERROR block whenever *EL FILE requests S; element types without a heuristic (C3D8R, C3D4, C3D6) get 0."
-ccx_rs = "Implements the same estimator, block and block numbering, with 0 for the same element types."
-why = "Under exactly uniform hydrostatic stress the block is cube-root round-off noise in both solvers, so such decks request E instead of S for the comparison."
-
-[[differences]]
 render = ["readme", "report"]
 what = "Cylindrical *ORIENTATION"
 ccx = "Supports *ORIENTATION, SYSTEM=C."
@@ -241,6 +235,11 @@ text = "The .frd prints values as %12.5E, i.e. 6 significant digits, so two resu
 render = ["report"]
 title = "TOTALS against the set's RF scale"
 text = "A *NODE PRINT TOTALS=YES row sums the reaction forces of a set. Over a set that mixes free and supported nodes the total cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps the plain gate."
+
+[[comparison_notes]]
+render = ["report"]
+title = "ERROR block in the .frd"
+text = "ccx 2.24 writes the stress error estimate as an ERROR block whenever *EL FILE requests S, with 0 for element types without a heuristic (C3D8R, C3D4, C3D6); ccx-rs implements the same estimator, block and block numbering. Under exactly uniform hydrostatic stress the block is cube-root round-off noise in both solvers, so such decks request E instead of S for the comparison."
 
 [[dev_vs_2_24]]
 render = ["report"]

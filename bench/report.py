@@ -64,7 +64,7 @@ def read_notes(path):
     with open(path, "rb") as f:
         notes = tomllib.load(f)
     return {kind: [e for e in notes.get(kind, []) if "report" in e["render"]]
-            for kind in ("differences", "tolerance_decisions", "dev_vs_2_24")}
+            for kind in ("differences", "tolerance_decisions", "comparison_notes", "dev_vs_2_24")}
 
 
 def read_csv(path):
@@ -462,6 +462,8 @@ def agreement_section(rows, summary, suite, plots, notes):
            "blocks of a run: <= 1 passes, 0 = identical. These decisions refine the spec gate "
            "(maintainer-approved during v1):", ""]
     out += entry_lines(notes["tolerance_decisions"]) + [""]
+    out += ["How specific outputs are compared:", ""]
+    out += entry_lines(notes["comparison_notes"]) + [""]
     by_benchmark = {}
     for s in summary:
         by_benchmark.setdefault(s["benchmark"], []).append(s)

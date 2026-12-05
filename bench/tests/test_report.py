@@ -60,6 +60,11 @@ render = ["report"]
 title = "Fixture gate rule"
 text = "Adds one fixture unit to the allowed difference."
 
+[[comparison_notes]]
+render = ["report"]
+title = "Fixture block"
+text = "Compared with *CARE."
+
 [[dev_vs_2_24]]
 render = ["report"]
 title = "Fixture header"
@@ -212,6 +217,13 @@ def test_tolerance_decisions_come_from_the_notes_file(tmp_path):
     assert ("- **Fixture gate rule**: Adds one fixture unit to the allowed difference."
             in agreement)
     assert "last printed digit" not in text
+
+
+def test_comparison_notes_come_from_the_notes_file_and_are_not_differences(tmp_path):
+    text, _ = generate(tmp_path)
+    agreement = section(text, "Agreement between ccx-rs and ccx 2.24")
+    assert "- **Fixture block**: Compared with \\*CARE." in agreement
+    assert "Fixture block" not in section(text, "Deliberate behavioural differences from ccx 2.24")
 
 
 def test_dev_vs_2_24_entries_come_from_the_notes_file(tmp_path):

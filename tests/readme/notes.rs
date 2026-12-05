@@ -42,10 +42,16 @@ impl Notes {
         check_keys(
             &table,
             "the top level",
-            &["items", "differences", "tolerance_decisions", "dev_vs_2_24"],
+            &[
+                "items",
+                "differences",
+                "tolerance_decisions",
+                "comparison_notes",
+                "dev_vs_2_24",
+            ],
         );
         // Rendered only by bench/report.py; checked here so a typo fails `cargo test`.
-        for report_only in ["tolerance_decisions", "dev_vs_2_24"] {
+        for report_only in ["tolerance_decisions", "comparison_notes", "dev_vs_2_24"] {
             entries(&table, report_only, &["render", "title", "text"], |entry| {
                 render(entry);
                 string(entry, "title");
