@@ -106,13 +106,13 @@ fn every_note_names_an_inventory_item() {
 }
 
 #[test]
-fn accepted_keywords_have_a_reason_and_only_supported_items_are_partial() {
+fn accepted_keywords_have_a_reason() {
     let inputs = inputs();
-    let tables = &inputs.tables;
-    let note = |row: &render::Row| inputs.notes.items.get(&row.name);
-    let without_reason: Vec<&str> = tables
+    let without_reason: Vec<&str> = inputs
+        .tables
         .rows()
-        .filter(|row| row.status() == render::Status::AcceptedNoEffect && note(row).is_none())
+        .filter(|row| row.status() == render::Status::AcceptedNoEffect)
+        .filter(|row| !inputs.notes.items.contains_key(&row.name))
         .map(|row| row.name.as_str())
         .collect();
     assert!(
@@ -120,9 +120,15 @@ fn accepted_keywords_have_a_reason_and_only_supported_items_are_partial() {
         "Accepted (no effect) keywords without a reason in {}: {without_reason:?}",
         notes::PATH
     );
-    let misplaced: Vec<&str> = tables
+}
+
+#[test]
+fn only_supported_items_are_partial() {
+    let inputs = inputs();
+    let misplaced: Vec<&str> = inputs
+        .tables
         .rows()
-        .filter(|row| note(row).is_some_and(|n| n.partial))
+        .filter(|row| inputs.notes.items.get(&row.name).is_some_and(|n| n.partial))
         .filter(|row| row.status() != render::Status::Partial)
         .map(|row| row.name.as_str())
         .collect();
