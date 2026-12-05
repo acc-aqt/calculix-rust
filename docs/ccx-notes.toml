@@ -151,7 +151,7 @@ render = ["readme", "report"]
 what = "Unknown keywords and parameters"
 ccx = "Warns and skips a card it cannot interpret."
 ccx_rs = "Stops with a hard error naming the keyword (or parameter) and its line, except for the keywords marked Accepted (no effect)."
-why = "A skipped card silently changes the model. Every skipped keyword is listed above with the reason it cannot change a linear static result."
+why = "A skipped card silently changes the model. The README's keyword table lists every skipped keyword as Accepted (no effect), with the reason it cannot change a linear static result."
 
 [[differences]]
 render = ["readme", "report"]
