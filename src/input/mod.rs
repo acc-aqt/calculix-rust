@@ -5,8 +5,11 @@
 
 mod cards;
 mod loads;
+mod source;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::constraints::SMALL_DEPENDENT_COEFFICIENT;
 use crate::error::{Error, Result};
@@ -18,14 +21,38 @@ use crate::model::{
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
+pub use source::DeckSource;
 
-/// Reads the deck at `path`; it and all `*INCLUDE` files are opened relative to the working
-/// directory, as in ccx.
-pub fn read_deck(path: &str) -> Result<Deck> {
+/// A message from reading the deck that does not stop the run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Diagnostic {
+    /// A ccx `*INFO` notice; the binary prints it on stdout.
+    Info(String),
+    /// A `*WARNING`; the binary prints it on stderr.
+    Warning(String),
+}
+
+/// The reader's diagnostics, in the order they arise.
+type DiagnosticLog = Rc<RefCell<Vec<Diagnostic>>>;
+
+/// Reads the deck `path` and its `*INCLUDE` files from `source`. The diagnostics found up to
+/// the end of reading, or up to the error, are appended to `diagnostics`.
+pub fn read_deck(
+    source: &DeckSource,
+    path: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Deck> {
+    let log = DiagnosticLog::default();
+    let deck = read_logged_deck(source, path, &log);
+    diagnostics.append(&mut log.borrow_mut());
+    deck
+}
+
+fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Result<Deck> {
     let mut heading = Vec::new();
     let mut seen_step = false;
     let mut cards = Vec::new();
-    for card in cards::read_cards(path)? {
+    for card in cards::read_cards(source, path, log)? {
         match card.keyword.as_str() {
             "*HEADING" => {
                 card.check_params(&[])?;
@@ -46,7 +73,10 @@ pub fn read_deck(path: &str) -> Result<Deck> {
         }
     }
     cards.sort_by_key(|(order, ..)| *order);
-    let mut reader = DeckReader::default();
+    let mut reader = DeckReader {
+        diagnostics: Rc::clone(log),
+        ..DeckReader::default()
+    };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
     }
@@ -225,6 +255,7 @@ struct DeckReader {
     total_time: f64,
     steps: Vec<Step>,
     open_step: Option<OpenStep>,
+    diagnostics: DiagnosticLog,
 }
 
 struct OpenStep {
@@ -722,7 +753,7 @@ impl DeckReader {
                 self.fixed_boundaries.clear();
             }
         } else if op_new {
-            print_op_new_ignored("*BOUNDARY");
+            op_new_ignored(&self.diagnostics, "*BOUNDARY");
         }
         for (key, value) in definitions {
             table
@@ -938,7 +969,7 @@ impl DeckReader {
                 table.clear();
             }
         } else if op_new {
-            print_op_new_ignored("*CLOAD");
+            op_new_ignored(&self.diagnostics, "*CLOAD");
         }
         for (key, value) in definitions {
             table
@@ -994,7 +1025,7 @@ impl DeckReader {
                 loads.gravity.clear();
             }
         } else if op_new {
-            print_op_new_ignored("*DLOAD or *DSLOAD");
+            op_new_ignored(&self.diagnostics, "*DLOAD or *DSLOAD");
         }
         for (key, value) in pressures {
             loads
@@ -1327,11 +1358,11 @@ fn op_new(card: &Card) -> Result<bool> {
 }
 
 /// ccx honours OP=NEW only on the first card of its kind in a step and says so.
-fn print_op_new_ignored(keyword: &str) {
-    println!(
+fn op_new_ignored(diagnostics: &DiagnosticLog, keyword: &str) {
+    diagnostics.borrow_mut().push(Diagnostic::Info(format!(
         " *INFO reading {keyword}: OP=NEW only makes sense\n       on the first {keyword} card \
          within a step.\n       No further action is taken.\n"
-    );
+    )));
 }
 
 /// One `node, dof, coefficient` triple of an `*EQUATION` line, starting at field `first`.

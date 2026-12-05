@@ -12,6 +12,7 @@ use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
+#[derive(Debug)]
 pub struct StepResult {
     pub displacements: Vec<[f64; 3]>,
     /// Assembled element internal forces K·u at every node (ccx `fn`), global axes.
@@ -360,7 +361,8 @@ mod tests {
     /// (step number, total time, displacements) of every step of a deck in tests/decks.
     fn analyze_deck(name: &str) -> Vec<(usize, f64, Vec<[f64; 3]>)> {
         let path = format!("{}/tests/decks/{name}.inp", env!("CARGO_MANIFEST_DIR"));
-        let deck = input::read_deck(&path).unwrap();
+        let deck =
+            input::read_deck(&input::DeckSource::FileSystem, &path, &mut Vec::new()).unwrap();
         let solver = FaerCholesky::new(1);
         let mut times = PhaseTimes::default();
         let mut outcomes = Vec::new();

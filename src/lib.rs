@@ -21,9 +21,10 @@ mod timing;
 
 use std::time::Instant;
 
+pub use analysis::{IntegrationPointResult, StepResult};
 use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
-pub use input::{Handling, KEYWORDS, Keyword};
+pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
 pub use model::ElementType;
 use solver::FaerCholesky;
 use timing::{PhaseTimes, timed};
@@ -43,7 +44,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut times = PhaseTimes::default();
     let job = &options.job;
     let input_path = format!("{job}.inp");
-    let deck = timed(&mut times.parse, || input::read_deck(&input_path))?;
+    let mut diagnostics = Vec::new();
+    let deck = timed(&mut times.parse, || {
+        input::read_deck(&DeckSource::FileSystem, &input_path, &mut diagnostics)
+    });
+    print_diagnostics(&diagnostics);
+    let deck = deck?;
     if options.check_only {
         println!(" {input_path}: all keywords, parameters and element types are supported");
         return Ok(());
@@ -80,6 +86,56 @@ pub fn run(args: Vec<String>) -> Result<()> {
         eprint!("\n{}", times.report(threads, start.elapsed()));
     }
     Ok(())
+}
+
+/// The result of [`analyze`]: what the binary would report, as data.
+#[derive(Debug)]
+pub struct Analysis {
+    /// The reader's `*INFO` and `*WARNING` messages, in the order they arose.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The solved steps, in deck order.
+    pub steps: Vec<SolvedStep>,
+}
+
+/// One solved step of [`Analysis`].
+#[derive(Debug)]
+pub struct SolvedStep {
+    /// 1-based step number.
+    pub number: usize,
+    /// Total time at the end of the step (sum of the step time periods so far).
+    pub total_time: f64,
+    /// Displacements and forces indexed by node id; integration-point results per element,
+    /// in the order the elements are defined in the deck.
+    pub result: StepResult,
+}
+
+/// Reads the deck `main` (and its `*INCLUDE` files) from `source` and solves every step,
+/// without writing files or printing anything. Fails with the error the binary would report.
+pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
+    let mut diagnostics = Vec::new();
+    let deck = input::read_deck(source, main, &mut diagnostics)?;
+    let solver = FaerCholesky::new(solver_threads());
+    let mut steps = Vec::new();
+    analysis::analyze(&deck, &solver, &mut PhaseTimes::default(), |event, _| {
+        if let StepEvent::Finished(outcome) = event {
+            steps.push(SolvedStep {
+                number: outcome.number,
+                total_time: outcome.total_time,
+                result: outcome.result,
+            });
+        }
+        Ok(())
+    })?;
+    Ok(Analysis { diagnostics, steps })
+}
+
+fn print_diagnostics(diagnostics: &[Diagnostic]) {
+    for diagnostic in diagnostics {
+        match diagnostic {
+            Diagnostic::Info(message) => println!("{message}"),
+            Diagnostic::Warning(message) => eprintln!("{message}"),
+        }
+    }
 }
 
 fn write_file(path: &str, contents: &str) -> Result<()> {
