@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::render::{Column, Inputs, Kind, Row, Status, Tables};
+use crate::render::{Column, Inputs, Kind, Row, Status};
 
 pub const PATH: &str = "docs/ccx-decks.toml";
 
@@ -107,7 +107,7 @@ pub const FOOTNOTE: &str = "Decks using counts the CalculiX test decks that cont
 
 /// The deck-count columns of the inventory tables.
 pub fn columns(inputs: &Inputs) -> Vec<Column<'_>> {
-    let tables = Tables::new(&inputs.inventory, &inputs.notes);
+    let tables = &inputs.tables;
     let unsupported: BTreeSet<DeckItem> = tables
         .rows()
         .filter(|row| row.status() == Status::NotSupported)

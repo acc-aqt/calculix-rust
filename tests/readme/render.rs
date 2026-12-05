@@ -13,15 +13,20 @@ pub struct Inputs {
     pub decks: Vec<Deck>,
     pub classification: Classification,
     pub notes: Notes,
+    /// The inventory tables, built from `inventory` and `notes`.
+    pub tables: Tables,
 }
 
 impl Inputs {
     pub fn load() -> Self {
+        let inventory = Inventory::load();
+        let notes = Notes::load();
         Inputs {
-            inventory: Inventory::load(),
+            tables: Tables::new(&inventory, &notes),
+            inventory,
             decks: decks::load(),
             classification: Classification::load(),
-            notes: Notes::load(),
+            notes,
         }
     }
 }
@@ -216,10 +221,10 @@ impl Tables {
 
 /// The whole generated region, markers included.
 pub fn region(inputs: &Inputs) -> String {
-    let tables = Tables::new(&inputs.inventory, &inputs.notes);
+    let tables = &inputs.tables;
     let columns = columns(inputs);
     let mut out = String::from("## Migration status\n\n");
-    out += &headline(inputs, &tables);
+    out += &headline(inputs, tables);
     out += "### Analysis procedures\n\n";
     out += &table(&tables.procedures, &columns);
     out += &details("Element types", &tables.elements, &columns);

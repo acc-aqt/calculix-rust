@@ -84,7 +84,7 @@ fn deck_summary_covers_every_classified_deck() {
 #[test]
 fn every_note_names_an_inventory_item() {
     let inputs = inputs();
-    let tables = render::Tables::new(&inputs.inventory, &inputs.notes);
+    let tables = &inputs.tables;
     let unknown: Vec<&str> = inputs
         .notes
         .items
@@ -102,7 +102,7 @@ fn every_note_names_an_inventory_item() {
 #[test]
 fn accepted_keywords_have_a_reason_and_only_supported_items_are_partial() {
     let inputs = inputs();
-    let tables = render::Tables::new(&inputs.inventory, &inputs.notes);
+    let tables = &inputs.tables;
     let note = |row: &render::Row| inputs.notes.items.get(&row.name);
     let without_reason: Vec<&str> = tables
         .rows()
@@ -129,7 +129,7 @@ fn accepted_keywords_have_a_reason_and_only_supported_items_are_partial() {
 
 #[test]
 fn supported_items_are_used_by_a_compared_deck() {
-    let tables = &render::Tables::new(&inputs().inventory, &inputs().notes);
+    let tables = &inputs().tables;
     let evidence = evidence::Evidence::collect();
     let unused: Vec<&str> = tables
         .rows()
@@ -151,7 +151,7 @@ fn supported_items_are_used_by_a_compared_deck() {
 
 #[test]
 fn statuses_follow_the_library_keyword_and_element_tables() {
-    let tables = &render::Tables::new(&inputs().inventory, &inputs().notes);
+    let tables = &inputs().tables;
     let status = |name: &str| {
         tables
             .rows()
