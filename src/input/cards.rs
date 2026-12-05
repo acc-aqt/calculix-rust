@@ -151,7 +151,7 @@ fn split_cards(lines: Vec<SourceLine>, diagnostics: &DiagnosticLog) -> Result<Ve
             file: line.file,
             line: line.line,
             fields,
-            diagnostics: Rc::clone(diagnostics),
+            diagnostics: diagnostics.clone(),
         });
     }
     Ok(cards)
@@ -290,17 +290,15 @@ impl DataLine {
         let value = parse_fortran_real(text)
             .ok_or_else(|| self.error(format!("field {} is not a number: {text}", index + 1)))?;
         if text.len() > REAL_FIELD_WIDTH {
-            self.diagnostics
-                .borrow_mut()
-                .push(Diagnostic::Warning(format!(
-                    "*WARNING reading input, line {} of {}: field {} ({text}) has more than \
+            self.diagnostics.push(Diagnostic::Warning(format!(
+                "*WARNING reading input, line {} of {}: field {} ({text}) has more than \
                      {REAL_FIELD_WIDTH} characters; ccx-rs reads it in full, ccx 2.24 would \
                      truncate it to {}",
-                    self.line,
-                    self.file,
-                    index + 1,
-                    &text[..REAL_FIELD_WIDTH]
-                )));
+                self.line,
+                self.file,
+                index + 1,
+                &text[..REAL_FIELD_WIDTH]
+            )));
         }
         Ok(value)
     }

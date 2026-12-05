@@ -20,7 +20,7 @@ use crate::model::{
     Transform, TransformKind,
 };
 use cards::{Card, DataLine};
-use history::{Definitions, ElementFileLabel, Gravity, HistoryError, Op, Request, StepHistory};
+use history::{Definitions, ElementFileLabel, Gravity, Op, Request, StepHistory};
 use loads::Amplitude;
 pub use source::DeckSource;
 
@@ -44,8 +44,22 @@ pub enum Diagnostic {
     Warning(String),
 }
 
-/// The reader's diagnostics, in the order they arise.
-type DiagnosticLog = Rc<RefCell<Vec<Diagnostic>>>;
+/// The reader's diagnostics, in the order they arise. Clones share one log. A long real
+/// field is reported from inside `DataLine::real`, which dozens of card readers call, and the
+/// warning must land between the step history's `*INFO` notices in deck order; handing the log
+/// to every data line and to the step history keeps those call sites unchanged.
+#[derive(Debug, Clone, Default)]
+struct DiagnosticLog(Rc<RefCell<Vec<Diagnostic>>>);
+
+impl DiagnosticLog {
+    fn push(&self, diagnostic: Diagnostic) {
+        self.0.borrow_mut().push(diagnostic);
+    }
+
+    fn take(&self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.0.borrow_mut())
+    }
+}
 
 /// Reads the deck `path` and its `*INCLUDE` files from `source`. The diagnostics found up to
 /// the end of reading, or up to the error, are appended to `diagnostics`.
@@ -56,7 +70,7 @@ pub fn read_deck(
 ) -> Result<Deck> {
     let log = DiagnosticLog::default();
     let deck = read_logged_deck(source, path, &log);
-    diagnostics.append(&mut log.borrow_mut());
+    diagnostics.extend(log.take());
     deck
 }
 
@@ -88,8 +102,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
     let mut reader = DeckReader {
         model: Model::default(),
         equations: Equations::default(),
-        history: StepHistory::new(Rc::clone(log)),
-        steps: Vec::new(),
+        history: StepHistory::new(log.clone()),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -252,19 +265,13 @@ fn is_restart_write_only(card: &Card) -> bool {
 struct DeckReader {
     model: Model,
     equations: Equations,
-    /// What carries over from step to step.
+    /// What carries over from step to step, and the finished steps.
     history: StepHistory,
-    steps: Vec<Step>,
 }
 
 impl DeckReader {
     fn finish(self) -> Result<Deck> {
-        if self.history.is_step_open() {
-            return Err(Error::Model("the last *STEP has no *END STEP".into()));
-        }
-        if self.steps.is_empty() {
-            return Err(Error::Model("the deck contains no *STEP".into()));
-        }
+        let steps = self.history.finish().map_err(Error::Model)?;
         for element in &self.model.elements {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
@@ -274,7 +281,7 @@ impl DeckReader {
                 return Err(Error::Model(format!("material {name} has no *ELASTIC")));
             }
         }
-        for id in self.steps.iter().flat_map(|step| step.gravity.keys()) {
+        for id in steps.iter().flat_map(|step| step.gravity.keys()) {
             let element = &self.model.elements[self.model.element_index[id]];
             let material = self.model.material_of(element);
             if material.density.is_none() {
@@ -287,7 +294,7 @@ impl DeckReader {
         Ok(Deck {
             model: self.model,
             equations: self.equations,
-            steps: self.steps,
+            steps,
             heading: Vec::new(),
         })
     }
@@ -740,14 +747,14 @@ impl DeckReader {
         };
         self.history
             .apply(op, amplitude, definitions)
-            .map_err(|e| history_error(card, e))
+            .map_err(|message| card.error(message))
     }
 
     /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,
     /// until all terms are read. The first term is the dependent DOF.
     fn read_equation(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
-        if self.history.is_step_open() || !self.steps.is_empty() {
+        if self.history.in_history_part() {
             return Err(card.error("*EQUATION must be placed before the first *STEP"));
         }
         let mut lines = card.data.iter();
@@ -835,13 +842,15 @@ impl DeckReader {
             None | Some("SPOOLES" | "PARDISO" | "PASTIX") => {}
             Some(other) => return Err(card.error(format!("unsupported *STATIC SOLVER={other}"))),
         }
-        if !self.history.is_step_open() {
-            return Err(history_error(card, HistoryError::NoOpenStep));
-        }
+        // Checked before the time period is read, so a misplaced *STATIC is reported before
+        // any error or warning from its data line.
+        self.history
+            .check_in_step(&card.keyword)
+            .map_err(|message| card.error(message))?;
         let period = card.data.first().map(|data| data.real(1)).transpose()?;
         self.history
             .static_procedure(period)
-            .map_err(|e| history_error(card, e))
+            .map_err(|message| card.error(message))
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
@@ -861,7 +870,7 @@ impl DeckReader {
         let definitions = Definitions::ConcentratedLoads(definitions);
         self.history
             .apply(op, amplitude, definitions)
-            .map_err(|e| history_error(card, e))
+            .map_err(|message| card.error(message))
     }
 
     fn read_dload(&mut self, card: &Card) -> Result<()> {
@@ -903,7 +912,7 @@ impl DeckReader {
         let definitions = Definitions::DistributedLoads { pressures, gravity };
         self.history
             .apply(op, amplitude, definitions)
-            .map_err(|e| history_error(card, e))
+            .map_err(|message| card.error(message))
     }
 
     fn read_node_print(&mut self, card: &Card) -> Result<()> {
@@ -1003,18 +1012,15 @@ impl DeckReader {
     fn read_end_step(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
         card.expect_no_data()?;
-        let step = self
-            .history
+        self.history
             .end_step()
-            .map_err(|message| card.error(message))?;
-        self.steps.push(step);
-        Ok(())
+            .map_err(|message| card.error(message))
     }
 
     fn add_request(&mut self, card: &Card, request: Request) -> Result<()> {
         self.history
             .add_request(request)
-            .map_err(|e| history_error(card, e))
+            .map_err(|message| card.error(message))
     }
 
     /// `AMPLITUDE=` of a load/BC card; the amplitude must exist.
@@ -1164,16 +1170,6 @@ fn op_param(card: &Card) -> Result<Op> {
         None | Some("MOD") => Ok(Op::Mod),
         Some("NEW") => Ok(Op::New),
         Some(other) => Err(card.error(format!("unsupported OP={other}"))),
-    }
-}
-
-/// A refusal of the step history, reported at `card`.
-fn history_error(card: &Card, error: HistoryError) -> Error {
-    match error {
-        HistoryError::NoOpenStep => {
-            card.error(format!("{} is only allowed inside a *STEP", card.keyword))
-        }
-        HistoryError::Card(message) => card.error(message),
     }
 }
 
