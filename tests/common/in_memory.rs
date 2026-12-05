@@ -3,19 +3,19 @@
 use ccx_rs::{Analysis, DeckSource, Result};
 
 /// Analyzes `deck` held in memory under the name `main`.
-pub fn analyze(main: &str, deck: &str) -> Result<Analysis> {
-    analyze_with_files(main, deck, &[])
+pub fn solve_text(main: &str, deck: &str) -> Result<Analysis> {
+    solve_text_with_files(main, deck, &[])
 }
 
-/// Like `analyze`, plus extra in-memory files (e.g. for `*INCLUDE`) by name.
-pub fn analyze_with_files(main: &str, deck: &str, files: &[(&str, &str)]) -> Result<Analysis> {
+/// Like `solve_text`, plus extra in-memory files (e.g. for `*INCLUDE`) by name.
+pub fn solve_text_with_files(main: &str, deck: &str, files: &[(&str, &str)]) -> Result<Analysis> {
     let source = DeckSource::in_memory(std::iter::once((main, deck)).chain(files.iter().copied()));
     ccx_rs::analyze(&source, main)
 }
 
 /// Analyzes `tests/decks/<name>.inp` with the files of `tests/decks/<name>/` available as
 /// `<name>/<file>`, the names its `*INCLUDE` cards use.
-pub fn analyze_stored_deck(name: &str) -> Result<Analysis> {
+pub fn solve_stored_deck(name: &str) -> Result<Analysis> {
     let main = format!("{name}.inp");
     let mut files = vec![(main.clone(), read(&format!("tests/decks/{main}")))];
     let support = super::repo_path(&format!("tests/decks/{name}"));

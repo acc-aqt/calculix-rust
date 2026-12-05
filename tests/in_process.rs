@@ -1,5 +1,7 @@
 //! The in-process entry point: decks held in memory, results in full f64.
 
+mod common;
+
 use ccx_rs::{DeckSource, Diagnostic, Error};
 
 /// One unit C3D8 cube; the nodes come from `mesh.inp`.
@@ -107,11 +109,7 @@ fn op_new_after_the_first_cload_of_a_step_is_reported_as_an_info_diagnostic() {
 
     assert_eq!(
         analysis.diagnostics,
-        [Diagnostic::Info(
-            " *INFO reading *CLOAD: OP=NEW only makes sense\n       on the first *CLOAD card \
-             within a step.\n       No further action is taken.\n"
-                .into()
-        )]
+        [Diagnostic::Info(common::op_new_notice("*CLOAD"))]
     );
 }
 

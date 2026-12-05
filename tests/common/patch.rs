@@ -165,7 +165,7 @@ pub fn assert_patch_is_exact(
 }
 
 fn solve(deck: &str) -> StepResult {
-    let analysis = super::in_memory::succeeded(super::in_memory::analyze("patch.inp", deck));
+    let analysis = super::in_memory::succeeded(super::in_memory::solve_text("patch.inp", deck));
     let [step] = <[_; 1]>::try_from(analysis.steps).expect("one step");
     step.result
 }

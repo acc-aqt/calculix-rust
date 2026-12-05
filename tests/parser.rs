@@ -6,13 +6,13 @@ mod common;
 
 use ccx_rs::Diagnostic;
 use common::in_memory::{
-    analyze, analyze_stored_deck, analyze_with_files, assert_fails_with, assert_same_results,
+    assert_fails_with, assert_same_results, solve_stored_deck, solve_text, solve_text_with_files,
     succeeded,
 };
 
 fn assert_same_results_as_flat_deck(name: &str) {
-    let flat = succeeded(analyze_stored_deck("parser_sets"));
-    let analysis = succeeded(analyze_stored_deck(name));
+    let flat = succeeded(solve_stored_deck("parser_sets"));
+    let analysis = succeeded(solve_stored_deck(name));
     assert_same_results(&analysis, &flat);
 }
 
@@ -66,11 +66,11 @@ const MODEL_LINE: usize = 20;
 #[test]
 fn real_fields_longer_than_ccx_reads_are_read_in_full_with_a_warning() {
     // 21 characters: ccx 2.24 would read only "-9.52380952380952e-0" = -9.52.
-    let long = succeeded(analyze(
+    let long = succeeded(solve_text(
         "long.inp",
         &deck("", "*CLOAD\n7,1,-9.52380952380952e-05\n"),
     ));
-    let short = succeeded(analyze(
+    let short = succeeded(solve_text(
         "long.inp",
         &deck("", "*CLOAD\n7,1,-9.52380952380952e-5\n"),
     ));
@@ -93,12 +93,12 @@ fn real_fields_longer_than_ccx_reads_are_read_in_full_with_a_warning() {
 
 #[test]
 fn the_error_test_deck_is_valid() {
-    succeeded(analyze("valid.inp", &deck("", "")));
+    succeeded(solve_text("valid.inp", &deck("", "")));
 }
 
 #[test]
 fn unsupported_keyword_in_an_included_file_names_file_keyword_and_line() {
-    let result = analyze_with_files(
+    let result = solve_text_with_files(
         "job.inp",
         &deck("*INCLUDE,INPUT=inc/a.inp\n", ""),
         &[
@@ -117,7 +117,7 @@ fn unsupported_keyword_in_an_included_file_names_file_keyword_and_line() {
 
 #[test]
 fn keywords_match_exactly_not_by_ccx_prefix() {
-    let result = analyze(
+    let result = solve_text(
         "prefix.inp",
         &deck("", "").replace("*STATIC\n", "*STATICS\n"),
     );
@@ -129,7 +129,7 @@ fn keywords_match_exactly_not_by_ccx_prefix() {
 
 #[test]
 fn unsupported_parameter_names_parameter_keyword_and_line() {
-    let result = analyze("param.inp", &deck("", "").replace("*STEP", "*STEP,NLGEOM"));
+    let result = solve_text("param.inp", &deck("", "").replace("*STEP", "*STEP,NLGEOM"));
     assert_fails_with(
         result,
         &[
@@ -141,34 +141,34 @@ fn unsupported_parameter_names_parameter_keyword_and_line() {
 
 #[test]
 fn missing_include_file_names_file_and_line() {
-    let result = analyze("inc.inp", &deck("*INCLUDE,INPUT=nope.inp\n", ""));
+    let result = solve_text("inc.inp", &deck("*INCLUDE,INPUT=nope.inp\n", ""));
     let line = format!("line {MODEL_LINE} of inc.inp");
     assert_fails_with(result, &["cannot open include file nope.inp", &line]);
 }
 
 #[test]
 fn undefined_set_reference_is_an_error() {
-    let result = analyze("set.inp", &deck("*NSET,NSET=A\nFIX,LATER\n", ""));
+    let result = solve_text("set.inp", &deck("*NSET,NSET=A\nFIX,LATER\n", ""));
     let line = format!("line {} of set.inp", MODEL_LINE + 1);
     assert_fails_with(result, &["node set LATER has not been defined yet", &line]);
 }
 
 #[test]
 fn node_beyond_the_highest_node_id_in_a_set_is_an_error() {
-    let result = analyze("big.inp", &deck("*NSET,NSET=A\n9\n", ""));
+    let result = solve_text("big.inp", &deck("*NSET,NSET=A\n9\n", ""));
     assert_fails_with(result, &["node 9 in set A is not defined"]);
 }
 
 #[test]
 fn restart_read_is_unsupported() {
-    let result = analyze("restart.inp", &deck("*RESTART,READ\n", ""));
+    let result = solve_text("restart.inp", &deck("*RESTART,READ\n", ""));
     assert_fails_with(result, &["unsupported keyword *RESTART"]);
 }
 
 #[test]
 fn more_than_sixteen_fields_on_a_line_is_an_error() {
     let fields = vec!["1"; 17].join(",");
-    let result = analyze(
+    let result = solve_text(
         "fields.inp",
         &deck(&format!("*NSET,NSET=A\n{fields}\n"), ""),
     );
@@ -177,13 +177,13 @@ fn more_than_sixteen_fields_on_a_line_is_an_error() {
 
 #[test]
 fn heading_after_the_first_step_is_an_error() {
-    let result = analyze("heading.inp", &deck("", "*HEADING\ntext\n"));
+    let result = solve_text("heading.inp", &deck("", "*HEADING\ntext\n"));
     assert_fails_with(result, &["*HEADING is only allowed before the first *STEP"]);
 }
 
 #[test]
 fn whitelisted_keywords_are_accepted_silently() {
-    let analysis = succeeded(analyze_stored_deck("parser_syntax"));
+    let analysis = succeeded(solve_stored_deck("parser_syntax"));
     assert!(
         analysis.diagnostics.is_empty(),
         "whitelisted keywords must not warn: {:?}",
@@ -193,8 +193,8 @@ fn whitelisted_keywords_are_accepted_silently() {
 
 #[test]
 fn data_lines_before_the_first_keyword_are_ignored_like_ccx() {
-    let plain = succeeded(analyze("plain.inp", &deck("", "")));
-    let lead = succeeded(analyze(
+    let plain = succeeded(solve_text("plain.inp", &deck("", "")));
+    let lead = succeeded(solve_text(
         "lead.inp",
         &format!(">**\njunk,1,2\n{}", deck("", "")),
     ));
@@ -205,8 +205,8 @@ fn data_lines_before_the_first_keyword_are_ignored_like_ccx() {
 fn equation_with_a_node_set_as_first_term_repeats_it_for_every_node_like_ccx() {
     let explicit = deck("*EQUATION\n2\n7,3,1.,3,3,-1.\n2\n6,3,1.,3,3,-1.\n", "");
     let with_set = deck("*NSET,NSET=TOP\n7,6\n*EQUATION\n2\nTOP,3,1.,3,3,-1.\n", "");
-    let reference = succeeded(analyze("explicit.inp", &explicit));
-    let analysis = succeeded(analyze("eqset.inp", &with_set));
+    let reference = succeeded(solve_text("explicit.inp", &explicit));
+    let analysis = succeeded(solve_text("eqset.inp", &with_set));
     assert_same_results(&analysis, &reference);
 }
 
@@ -214,8 +214,8 @@ fn equation_with_a_node_set_as_first_term_repeats_it_for_every_node_like_ccx() {
 fn elastic_type_values_match_by_ccx_prefix() {
     let text = std::fs::read_to_string(common::repo_path("tests/decks/c3d8_ortho_orientation.inp"))
         .unwrap();
-    let ortho = succeeded(analyze("ortho.inp", &text));
-    let orthotropic = succeeded(analyze(
+    let ortho = succeeded(solve_text("ortho.inp", &text));
+    let orthotropic = succeeded(solve_text(
         "orthotropic.inp",
         &text.replace("TYPE=ORTHO", "TYPE=ORTHOTROPIC"),
     ));
@@ -257,9 +257,8 @@ fn binary_prints_reader_infos_on_stdout_and_warnings_on_stderr() {
         ),
     );
     assert!(run.succeeded(), "{}", run.stderr);
-    let info = " *INFO reading *CLOAD: OP=NEW only makes sense\n       on the first *CLOAD card \
-                within a step.\n       No further action is taken.\n";
-    assert!(run.stdout.contains(info), "stdout:\n{}", run.stdout);
+    let info = common::op_new_notice("*CLOAD");
+    assert!(run.stdout.contains(&info), "stdout:\n{}", run.stdout);
     assert!(!run.stderr.contains("*INFO"), "stderr:\n{}", run.stderr);
     assert!(
         run.stderr

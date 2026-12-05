@@ -44,8 +44,8 @@ const SYMMETRY: &str = "\
 8,1,1
 ";
 
-fn analyze(steps: &str) -> Analysis {
-    common::in_memory::succeeded(common::in_memory::analyze(
+fn solve_steps(steps: &str) -> Analysis {
+    common::in_memory::succeeded(common::in_memory::solve_text(
         "job.inp",
         &format!("{MODEL}{steps}"),
     ))
@@ -76,15 +76,12 @@ fn assert_pulled_by(analysis: &Analysis, forces: &[f64]) {
 }
 
 fn op_new_notice(keyword: &str) -> Diagnostic {
-    Diagnostic::Info(format!(
-        " *INFO reading {keyword}: OP=NEW only makes sense\n       on the first {keyword} card \
-         within a step.\n       No further action is taken.\n"
-    ))
+    Diagnostic::Info(common::op_new_notice(keyword))
 }
 
 #[test]
 fn cloads_carry_over_add_within_a_step_and_are_replaced_in_a_later_step() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *STEP
 *STATIC
@@ -115,7 +112,7 @@ XMAX,1,0.125
 
 #[test]
 fn cload_op_new_removes_the_loads_of_earlier_steps() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *STEP
 *STATIC
@@ -142,7 +139,7 @@ XMAX,1,0.5
 
 #[test]
 fn dload_op_new_removes_pressures_and_gravity_alike() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *DENSITY
 1.
@@ -164,7 +161,7 @@ fn dload_op_new_removes_pressures_and_gravity_alike() {
 
 #[test]
 fn boundary_op_mod_replaces_a_value_and_op_new_removes_earlier_boundaries() {
-    let analysis = analyze(&format!(
+    let analysis = solve_steps(&format!(
         "\
 *STEP
 *STATIC
@@ -191,7 +188,7 @@ XMAX,1,1,0.002
 
 #[test]
 fn fixed_holds_the_displacement_at_the_end_of_the_previous_step() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *STEP
 *STATIC
@@ -227,7 +224,7 @@ XMAX,1,1,0.001
 
 #[test]
 fn boundary_op_new_removes_fixed_boundaries() {
-    let analysis = analyze(&format!(
+    let analysis = solve_steps(&format!(
         "\
 *STEP
 *STATIC
@@ -253,7 +250,7 @@ XMAX,1,0.5
 
 #[test]
 fn total_time_amplitudes_follow_the_total_time_over_steps() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *AMPLITUDE,NAME=RAMP,TIME=TOTAL TIME
 0.,0.,4.,1.
@@ -282,7 +279,7 @@ XMAX,1,1.
 
 #[test]
 fn step_time_amplitudes_keep_their_end_of_step_value_in_later_steps() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *AMPLITUDE,NAME=HALF
 0.,0.,2.,1.
@@ -305,7 +302,7 @@ XMAX,1,1.
 
 #[test]
 fn op_new_on_a_later_card_of_its_kind_in_a_step_is_ignored_with_a_notice() {
-    let analysis = analyze(
+    let analysis = solve_steps(
         "\
 *DENSITY
 1.
