@@ -245,7 +245,8 @@ fn footnote(inputs: &Inputs) -> String {
          against its keyword parser (src/calinput.f) and test decks. That version is newer than \
          ccx 2.24, the baseline for ccx-rs's behaviour and accuracy. † marks items missing from \
          the manual's lists: keywords found only in calinput.f or in the test decks, element types \
-         found only in the test decks, and Abaqus-style cards that ccx-rs skips.\n\n",
-        inputs.inventory.ccx_version
+         found only in the test decks, and Abaqus-style cards that ccx-rs skips. {}\n\n",
+        inputs.inventory.ccx_version,
+        decks::FOOTNOTE
     )
 }
