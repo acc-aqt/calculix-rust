@@ -16,15 +16,15 @@ It holds:
 | Job | Where |
 | --- | --- |
 | the keyword registry, which drives processing order and dispatch | `src/input/mod.rs:140` |
-| the `DeckReader` state machine | `src/input/mod.rs:209–1242` |
+| the `DeckReader` state machine | `src/input/mod.rs:209–1241` |
 | set generation (`GENERATE` and listed sets) | `src/input/mod.rs:350–449` |
-| material, elastic, density and orientation cards | `src/input/mod.rs:517–610` |
+| material, elastic, density and orientation cards | `src/input/mod.rs:517–609` |
 | equation reading and expansion of terms on transformed nodes | `src/input/mod.rs:742–882` |
 | step, load and output-request cards | `src/input/mod.rs:884–1177` |
 
 The equation expansion is solver logic, not parsing. `expand_transformed_terms`
 (`src/input/mod.rs:816`) picks the dependent global DOF by a coefficient threshold, and imports
-`SMALL_DEPENDENT_COEFFICIENT` from `src/constraints.rs:193` to do it. `src/constraints.rs:226`
+`SMALL_DEPENDENT_COEFFICIENT` from `src/constraints.rs:193` to do it. `src/constraints.rs:220–226`
 makes the same kind of choice for boundary conditions on transformed nodes, with its own ordering
 rule. The two rules live in two modules.
 
@@ -45,13 +45,16 @@ Adding an element type means editing about a dozen `match` expressions:
 
 - `src/elements/mod.rs:47`, `:68`, `:87`, `:106`, `:121`, `:163` (stiffness, pressure, body
   forces, strains, extrapolation, midside edges)
-- `src/model.rs:38`, `:55`, `:67`, `:77` (name, node, vertex and face counts)
+- `src/model.rs:38`, `:55`, `:67`, `:77` (label, node, vertex and face counts)
 - `src/frd.rs:294` (FRD element code and node order)
 - `src/error_estimator.rs:40`
 
-Every match is exhaustive, so the compiler names each place a new type must be added. A per-type
-trait would gather them in one file per element, but would not catch more mistakes than the
-compiler already does. Whether that trade is worth it is an open question.
+Every match is exhaustive, so the compiler names each of those places. One more place is not a
+match: `ElementType::ALL` (`src/model.rs:25`), the list `from_label` (`src/model.rs:51`) searches
+to parse `*ELEMENT, TYPE=`. The compiler does not flag a type missing from it; the deck then fails
+to parse. A per-type trait would gather all of these in one file per element; apart from `ALL`, it
+would not catch more mistakes than the compiler already does. Whether that trade is worth it is an
+open question.
 
 ### Single responsibility elsewhere
 
