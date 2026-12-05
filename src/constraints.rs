@@ -31,6 +31,7 @@ pub struct DofMap {
     kinds: Vec<[DofKind; 3]>,
     expansions: Vec<[Affine; 3]>,
     /// Equations after cascading: no independent term is the dependent DOF of an equation.
+    /// After construction, without their terms on hidden nodes.
     equations: Vec<Equation>,
     in_element: Vec<bool>,
     pub count: usize,
@@ -97,10 +98,21 @@ impl DofMap {
             in_element,
             count,
         };
-        map.expansions = (0..node_count)
+        map.expansions = (0..model.nodes.len())
             .map(|node| std::array::from_fn(|direction| map.expand(node, direction)))
             .collect();
+        map.drop_hidden_nodes(model.nodes.len());
         Ok(map)
+    }
+
+    /// Hidden nodes only carry the values of transformed SPCs into the expansions. Once those
+    /// are built, they are dropped, so that no node id beyond the model's shows.
+    fn drop_hidden_nodes(&mut self, model_nodes: usize) {
+        self.kinds.truncate(model_nodes);
+        self.in_element.truncate(model_nodes);
+        for equation in &mut self.equations {
+            equation.terms.retain(|term| term.node < model_nodes);
+        }
     }
 
     fn expand(&self, node: NodeId, direction: usize) -> Affine {
@@ -167,8 +179,7 @@ impl DofMap {
             let dependent = equation.dependent();
             let lambda = forces[dependent.node][dependent.dof - 1] / dependent.coefficient;
             for term in equation.independents() {
-                // Hidden nodes of transformed SPCs (beyond `forces`) have no output.
-                if term.node < forces.len() && !self.in_element[term.node] {
+                if !self.in_element[term.node] {
                     forces[term.node][term.dof - 1] -= term.coefficient * lambda;
                 }
             }
