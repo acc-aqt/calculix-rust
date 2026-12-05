@@ -6,8 +6,12 @@ from outputs import Block, compare, gate_ratio, read_dat
 
 
 def block(title, rows):
-    return Block(title, ids=[(i + 1,) for i in range(len(rows))], rows=rows,
-                 last_digit=[[0.0] * len(r) for r in rows])
+    return Block(
+        title,
+        ids=[(i + 1,) for i in range(len(rows))],
+        rows=rows,
+        last_digit=[[0.0] * len(r) for r in rows],
+    )
 
 
 def test_gate_ratio_is_the_largest_difference_over_its_tolerance():
@@ -40,10 +44,14 @@ def test_one_unit_in_the_last_printed_digit_is_inside_the_gate():
 
 
 def test_dat_rows_in_an_orientation_system_keep_the_orientation_name_as_structure(tmp_path):
-    header = (" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  "
-              "0.1000000E+01\n\n")
-    row = ("         1   1  3.377245E+02  4.357478E+01  4.682887E+01  2.124518E+01  1.357635E+01"
-           " -5.322038E+00 {}\n")
+    header = (
+        " stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  "
+        "0.1000000E+01\n\n"
+    )
+    row = (
+        "         1   1  3.377245E+02  4.357478E+01  4.682887E+01  2.124518E+01  1.357635E+01"
+        " -5.322038E+00 {}\n"
+    )
     (tmp_path / "a.dat").write_text(header + row.format("OR"))
     (tmp_path / "b.dat").write_text(header + row.format("OX"))
     a, b = read_dat(tmp_path / "a.dat"), read_dat(tmp_path / "b.dat")

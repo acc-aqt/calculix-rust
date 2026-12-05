@@ -7,9 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 import perf
+import pytest
 
 BENCH = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(
@@ -21,10 +20,27 @@ pytestmark = pytest.mark.skipif(
 def run_perf(tmp_path, *extra):
     out = tmp_path / "perf.csv"
     subprocess.run(
-        [sys.executable, str(BENCH / "perf.py"), "--sizes", "1000", "--kinds", "C3D10",
-         "--threads", "1,2", "--runs", "2", "--no-real", "--work", str(tmp_path / "work"),
-         "--out", str(out), *extra],
-        check=False, capture_output=True, text=True,
+        [
+            sys.executable,
+            str(BENCH / "perf.py"),
+            "--sizes",
+            "1000",
+            "--kinds",
+            "C3D10",
+            "--threads",
+            "1,2",
+            "--runs",
+            "2",
+            "--no-real",
+            "--work",
+            str(tmp_path / "work"),
+            "--out",
+            str(out),
+            *extra,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
     )
     with open(out) as f:
         return list(csv.DictReader(f))
@@ -33,7 +49,11 @@ def run_perf(tmp_path, *extra):
 def test_one_command_writes_a_verified_timed_row_per_solver_and_thread_count(tmp_path):
     rows = run_perf(tmp_path)
     assert {(r["solver"], r["threads"]) for r in rows} == {
-        ("ccx", "1"), ("ccx", "2"), ("ccx-rs", "1"), ("ccx-rs", "2")}
+        ("ccx", "1"),
+        ("ccx", "2"),
+        ("ccx-rs", "1"),
+        ("ccx-rs", "2"),
+    }
     for row in rows:
         assert row["case"] == "C3D10_1k"
         assert row["verified"] == "yes", row

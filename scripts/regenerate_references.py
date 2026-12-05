@@ -38,7 +38,9 @@ def store_reference(output: Path, reference: Path) -> None:
     """Copies `output` to `reference` unless they differ only in run-stamp header lines, so
     re-running ccx leaves unchanged references untouched in git."""
     new = output.read_text(errors="replace")
-    if reference.is_file() and without_run_stamps(reference.read_text(errors="replace")) == without_run_stamps(new):
+    if reference.is_file() and without_run_stamps(
+        reference.read_text(errors="replace")
+    ) == without_run_stamps(new):
         return
     shutil.copy(output, reference)
 
@@ -50,7 +52,9 @@ def run_deck(ccx: str, deck: Path) -> None:
         support = deck.with_suffix("")
         if support.is_dir():
             shutil.copytree(support, Path(tmp) / support.name)
-        result = subprocess.run([ccx, "-i", deck.stem], cwd=tmp, env=env, capture_output=True, text=True)
+        result = subprocess.run(
+            [ccx, "-i", deck.stem], cwd=tmp, env=env, capture_output=True, text=True
+        )
         if result.returncode != 0:
             sys.exit(f"ccx failed on {deck.name} (exit {result.returncode}):\n{result.stdout}")
         for suffix in (".dat", ".frd"):

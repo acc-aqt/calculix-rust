@@ -15,6 +15,7 @@ Usage (repo root, calculix-bench python, after `cargo build --release`):
 Run it on an otherwise idle machine that cannot sleep (`caffeinate -dimsu python3 ...`):
 hyperfine measures wall time, so a system sleep inflates a run (visible as max_s >> median_s).
 """
+
 import argparse
 import csv
 import json
@@ -24,7 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import outputs
@@ -35,9 +36,30 @@ REPO = Path(__file__).resolve().parent.parent
 CCX_RS = REPO / "target/release/ccx-rs"
 REAL_DECKS = REPO / "bench/decks"
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write", "total"]
-COLUMNS = (["case", "kind", "source", "nodes", "dofs", "equations", "solver", "threads",
-            "verified", "runs", "median_s", "mean_s", "stddev_s", "min_s", "max_s", "times_s",
-            "peak_rss_mb", "nnz_l"] + PHASES + ["load_avg_1m", "date"])
+COLUMNS = (
+    [
+        "case",
+        "kind",
+        "source",
+        "nodes",
+        "dofs",
+        "equations",
+        "solver",
+        "threads",
+        "verified",
+        "runs",
+        "median_s",
+        "mean_s",
+        "stddev_s",
+        "min_s",
+        "max_s",
+        "times_s",
+        "peak_rss_mb",
+        "nnz_l",
+    ]
+    + PHASES
+    + ["load_avg_1m", "date"]
+)
 
 
 def size_label(dofs):
@@ -49,7 +71,12 @@ def cases(kinds, sizes, real):
     for kind in kinds:
         for size in sizes:
             divisions = sweep.divisions_for_dofs(kind, size)
-            yield f"{kind}_{size_label(size)}", kind, "sweep", sweep.cantilever_deck(kind, divisions)
+            yield (
+                f"{kind}_{size_label(size)}",
+                kind,
+                "sweep",
+                sweep.cantilever_deck(kind, divisions),
+            )
     if real:
         for deck in sorted(REAL_DECKS.glob("*.inp")):
             text = deck.read_text()
@@ -89,7 +116,9 @@ def phase_times(stderr):
 def agreement(workdir, reference):
     """'yes' if workdir's results pass the gate against the reference dir, else why not."""
     for suffix, read in (("dat", outputs.read_dat), ("frd", outputs.read_frd)):
-        problem = outputs.compare(read(workdir / f"job.{suffix}"), read(reference / f"job.{suffix}"))
+        problem = outputs.compare(
+            read(workdir / f"job.{suffix}"), read(reference / f"job.{suffix}")
+        )
         if problem:
             return f"no: .{suffix} {problem}"
     return "yes"
@@ -100,9 +129,25 @@ def hyperfine(exe, workdir, threads, runs):
     (hyperfine 2.x JSON schema)."""
     export = workdir / "hyperfine.json"
     env = dict(os.environ, OMP_NUM_THREADS=str(threads))
-    subprocess.run(["hyperfine", "-N", "--warmup", "0", "--runs", str(runs), "--style", "none",
-                    "--export-json", str(export), f"{exe} -i job"],
-                   cwd=workdir, env=env, check=True, capture_output=True)
+    subprocess.run(
+        [
+            "hyperfine",
+            "-N",
+            "--warmup",
+            "0",
+            "--runs",
+            str(runs),
+            "--style",
+            "none",
+            "--export-json",
+            str(export),
+            f"{exe} -i job",
+        ],
+        cwd=workdir,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
     result = json.loads(export.read_text())["results"][0]
     wall = result["summary"]["time_wall_clock"]
     times = [m["time_wall_clock"]["value"] for m in result["measurements"]]
@@ -120,10 +165,18 @@ def measure(case, kind, source, deck, args, write_row):
     base = args.work / case
     reference = base / "reference"
     prepare(reference, deck)
-    reference_stdout, reference_stderr, reference_rss = run_once(args.reference, reference, 1, timing=False)
+    reference_stdout, reference_stderr, reference_rss = run_once(
+        args.reference, reference, 1, timing=False
+    )
     nodes = len(re.findall(r"^\d+\s*,", deck.split("*ELEMENT")[0], re.MULTILINE))
-    common = {"case": case, "kind": kind, "source": source, "nodes": nodes, "dofs": 3 * nodes,
-              "equations": equations(reference_stdout)}
+    common = {
+        "case": case,
+        "kind": kind,
+        "source": source,
+        "nodes": nodes,
+        "dofs": 3 * nodes,
+        "equations": equations(reference_stdout),
+    }
     for solver, exe in (("ccx", args.ccx), ("ccx-rs", CCX_RS)):
         for threads in args.threads:
             workdir = base / f"{solver}_t{threads}"
@@ -141,32 +194,45 @@ def measure(case, kind, source, deck, args, write_row):
             if row["verified"] == "yes":
                 row["load_avg_1m"] = f"{os.getloadavg()[0]:.2f}"
                 result = hyperfine(exe, workdir, threads, args.runs)
-                row.update(runs=len(result["times"]), median_s=f"{result['median']:.4f}",
-                           mean_s=f"{result['mean']:.4f}", stddev_s=f"{result['stddev'] or 0:.4f}",
-                           min_s=f"{result['min']:.4f}", max_s=f"{result['max']:.4f}",
-                           times_s=";".join(f"{t:.4f}" for t in result["times"]))
-            row["date"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                row.update(
+                    runs=len(result["times"]),
+                    median_s=f"{result['median']:.4f}",
+                    mean_s=f"{result['mean']:.4f}",
+                    stddev_s=f"{result['stddev'] or 0:.4f}",
+                    min_s=f"{result['min']:.4f}",
+                    max_s=f"{result['max']:.4f}",
+                    times_s=";".join(f"{t:.4f}" for t in result["times"]),
+                )
+            row["date"] = datetime.now(UTC).isoformat(timespec="seconds")
             write_row(row)
-            print(f"{case:>14} {solver:>6} t={threads:<3} verified={row['verified'][:60]} "
-                  f"median={row.get('median_s', '-')} s rss={row['peak_rss_mb']} MB", flush=True)
+            print(
+                f"{case:>14} {solver:>6} t={threads:<3} verified={row['verified'][:60]} "
+                f"median={row.get('median_s', '-')} s rss={row['peak_rss_mb']} MB",
+                flush=True,
+            )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--sizes", default="1000,10000,100000,300000",
-                        help="target DOF counts of the sweep")
+    parser.add_argument(
+        "--sizes", default="1000,10000,100000,300000", help="target DOF counts of the sweep"
+    )
     parser.add_argument("--kinds", default="C3D10,C3D20R")
     parser.add_argument("--threads", default="1,10")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--no-real", action="store_true", help="skip bench/decks")
     parser.add_argument("--no-sweep", action="store_true", help="only the real decks")
-    parser.add_argument("--append", action="store_true",
-                        help="keep the rows already in --out (resume an interrupted run)")
+    parser.add_argument(
+        "--append",
+        action="store_true",
+        help="keep the rows already in --out (resume an interrupted run)",
+    )
     parser.add_argument("--out", type=Path, default=REPO / "bench/results/perf.csv")
     parser.add_argument("--work", type=Path, help="keep run directories here")
     parser.add_argument("--ccx", type=Path, default=DEFAULT_CCX, help="timed ccx binary")
-    parser.add_argument("--reference", type=Path, help="ccx binary for the reference results "
-                        "(default: --ccx)")
+    parser.add_argument(
+        "--reference", type=Path, help="ccx binary for the reference results (default: --ccx)"
+    )
     args = parser.parse_args()
     args.reference = args.reference or args.ccx
     args.threads = [int(t) for t in args.threads.split(",")]

@@ -1,5 +1,6 @@
 """Generate tests/decks/c3d20{,r}_{cload,pressure,gravity}.inp: distorted 3x2x1 hex20 beams,
 midside nodes slightly off the edge midpoints. Usage: python3 scripts/gen_c3d20_decks.py tests/decks"""
+
 import random
 import sys
 from pathlib import Path
@@ -7,9 +8,28 @@ from pathlib import Path
 OUT = Path(sys.argv[1])
 NX, NY, NZ = 3, 2, 1
 LX, LY, LZ = 3.0, 1.0, 0.5
-OFF = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0), (0, 0, 2), (2, 0, 2), (2, 2, 2), (0, 2, 2),
-       (1, 0, 0), (2, 1, 0), (1, 2, 0), (0, 1, 0), (1, 0, 2), (2, 1, 2), (1, 2, 2), (0, 1, 2),
-       (0, 0, 1), (2, 0, 1), (2, 2, 1), (0, 2, 1)]
+OFF = [
+    (0, 0, 0),
+    (2, 0, 0),
+    (2, 2, 0),
+    (0, 2, 0),
+    (0, 0, 2),
+    (2, 0, 2),
+    (2, 2, 2),
+    (0, 2, 2),
+    (1, 0, 0),
+    (2, 1, 0),
+    (1, 2, 0),
+    (0, 1, 0),
+    (1, 0, 2),
+    (2, 1, 2),
+    (1, 2, 2),
+    (0, 1, 2),
+    (0, 0, 1),
+    (2, 0, 1),
+    (2, 2, 1),
+    (0, 2, 1),
+]
 
 
 def mesh(seed):
@@ -40,8 +60,11 @@ def mesh(seed):
                     lo[dd] -= 1
                     hi[dd] += 1
                     a, b = corner[tuple(lo)], corner[tuple(hi)]
-                    x = [(a[c] + b[c]) / 2 + (0.0 if (c == 0 and i == 0) else rnd.uniform(-0.02, 0.02))
-                         for c in range(3)]
+                    x = [
+                        (a[c] + b[c]) / 2
+                        + (0.0 if (c == 0 and i == 0) else rnd.uniform(-0.02, 0.02))
+                        for c in range(3)
+                    ]
                 ids[(i, j, k)] = len(coords) + 1
                 coords.append(x)
     elems = []
@@ -53,7 +76,7 @@ def mesh(seed):
 
 
 def lines(ids):
-    return "\n".join(",".join(str(n) for n in ids[c:c + 16]) for c in range(0, len(ids), 16))
+    return "\n".join(",".join(str(n) for n in ids[c : c + 16]) for c in range(0, len(ids), 16))
 
 
 def deck(kind, case):
@@ -71,21 +94,44 @@ def deck(kind, case):
     s += ["*ELSET,ELSET=ENDS", "3,6", "*ELSET,ELSET=ROOT", "1,4"]
     if case == "pressure":
         s += ["*SURFACE,NAME=TOPSURF,TYPE=ELEMENT", "ENDS,S2", "2,S2", "5,S5"]
-    s += ["*BOUNDARY", "FIX,1,3", "*MATERIAL,NAME=STEEL", "*ELASTIC", "210000.,0.3",
-          "*DENSITY", "7.85E-3", "*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL", "*STEP", "*STATIC"]
+    s += [
+        "*BOUNDARY",
+        "FIX,1,3",
+        "*MATERIAL,NAME=STEEL",
+        "*ELASTIC",
+        "210000.,0.3",
+        "*DENSITY",
+        "7.85E-3",
+        "*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL",
+        "*STEP",
+        "*STATIC",
+    ]
     if case == "cload":
-        s += ["*CLOAD",
-              f"{ids[(gx, 0, 2)]},3,-10.",
-              f"{ids[(gx, 4, 0)]},2,5.",
-              f"{ids[(gx, 1, 2)]},1,20.",
-              f"{ids[(gx, 2, 1)]},3,-7.5",
-              f"{ids[(3, 2, 2)]},2,-4."]
+        s += [
+            "*CLOAD",
+            f"{ids[(gx, 0, 2)]},3,-10.",
+            f"{ids[(gx, 4, 0)]},2,5.",
+            f"{ids[(gx, 1, 2)]},1,20.",
+            f"{ids[(gx, 2, 1)]},3,-7.5",
+            f"{ids[(3, 2, 2)]},2,-4.",
+        ]
     elif case == "pressure":
         s += ["*DLOAD", "ENDS,P4,-100.", "ROOT,P1,30.", "TOPSURF,P,50.", "2,P3,-20."]
     else:
         s += ["*DLOAD", "EALL,GRAV,9810.,0.,0.,-1.", "ENDS,GRAV,2000.,1.,1.,0."]
-    s += ["*NODE PRINT,NSET=NALL", "U,RF", "*NODE PRINT,NSET=FIX,TOTALS=ONLY", "RF",
-          "*EL PRINT,ELSET=EALL", "S,E", "*NODE FILE", "U,RF", "*EL FILE", "S,E", "*END STEP"]
+    s += [
+        "*NODE PRINT,NSET=NALL",
+        "U,RF",
+        "*NODE PRINT,NSET=FIX,TOTALS=ONLY",
+        "RF",
+        "*EL PRINT,ELSET=EALL",
+        "S,E",
+        "*NODE FILE",
+        "U,RF",
+        "*EL FILE",
+        "S,E",
+        "*END STEP",
+    ]
     return "\n".join(s) + "\n"
 
 

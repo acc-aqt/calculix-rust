@@ -11,6 +11,7 @@ Both benchmarks here prescribe the exact elasticity solution on the supported fa
 clamping it, so the FE problem converges to the closed-form solution itself and the error has
 no boundary-layer component that the formula does not describe.
 """
+
 import math
 from dataclasses import dataclass
 
@@ -92,6 +93,7 @@ class Cantilever(Benchmark):
     exact -P L c / I. This is the value an analyst reads; it converges one order slower than
     the displacement.
     """
+
     name = "cantilever"
     quantities = {"tip_deflection": "displacement", "root_stress": "stress"}
     L, H, B = 5.0, 1.0, 1.0
@@ -99,20 +101,27 @@ class Cantilever(Benchmark):
     KAPPA = 5.0 / 6.0
 
     @property
-    def I(self):
-        return self.B * self.H ** 3 / 12
+    def inertia(self):
+        return self.B * self.H**3 / 12
 
     @property
     def G(self):
         return self.E / 2
 
     def root_ux(self, y):
-        c, P, I, G = self.H / 2, self.P, self.I, self.G
-        return P * (c * c * y - y ** 3 / 3) / (2 * I * G) - y * P / (self.KAPPA * G * self.H * self.B)
+        c, P, inertia, G = self.H / 2, self.P, self.inertia, self.G
+        return P * (c * c * y - y**3 / 3) / (2 * inertia * G) - y * P / (
+            self.KAPPA * G * self.H * self.B
+        )
 
     def exact(self):
-        tip = self.P * self.L ** 3 / (3 * self.E * self.I) + self.P * self.L / (self.KAPPA * self.G * self.H * self.B)
-        return {"tip_deflection": tip, "root_stress": -self.P * self.L * (self.H / 2) / self.I}
+        tip = self.P * self.L**3 / (3 * self.E * self.inertia) + self.P * self.L / (
+            self.KAPPA * self.G * self.H * self.B
+        )
+        return {
+            "tip_deflection": tip,
+            "root_stress": -self.P * self.L * (self.H / 2) / self.inertia,
+        }
 
     def case(self, kind, level):
         L, H, B = self.L, self.H, self.B
@@ -121,10 +130,15 @@ class Cantilever(Benchmark):
         tip_line = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, 0))
         top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
         c = H / 2
-        loads = traction_forces(m, m.faces_where(lambda x, y, z: _close(x, L)),
-                                lambda x, y, z: (0.0, self.P * (c * c - y * y) / (2 * self.I), 0.0))
-        lines = [f"** Timoshenko cantilever, {kind}, level {level}: exact root displacement, "
-                 f"parabolic end shear P={self.P:g}"]
+        loads = traction_forces(
+            m,
+            m.faces_where(lambda x, y, z: _close(x, L)),
+            lambda x, y, z: (0.0, self.P * (c * c - y * y) / (2 * self.inertia), 0.0),
+        )
+        lines = [
+            f"** Timoshenko cantilever, {kind}, level {level}: exact root displacement, "
+            f"parabolic end shear P={self.P:g}"
+        ]
         lines += m.inp_lines()
         lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
         lines += _material(self.E, 0.0)
@@ -134,17 +148,30 @@ class Cantilever(Benchmark):
             lines += [f"{n},2,2,0.", f"{n},3,3,0."]
         lines.append("*CLOAD")
         lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
-        lines += ["*NODE PRINT,NSET=TIPLINE", "U", "*NODE PRINT,NSET=ROOT,TOTALS=ONLY", "RF",
-                  "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
-        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines),
-                    {"top_root": top_root})
+        lines += [
+            "*NODE PRINT,NSET=TIPLINE",
+            "U",
+            "*NODE PRINT,NSET=ROOT,TOTALS=ONLY",
+            "RF",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(
+            self.name, kind, level, H / level, m.dof, "\n".join(lines), {"top_root": top_root}
+        )
 
     def extract(self, case, dat, frd):
         tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
         stress = outputs.frd_field(frd, "STRESS")
         top = case.probes["top_root"]
-        return {"tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
-                "root_stress": sum(stress[n][0] for n in top) / len(top)}
+        return {
+            "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
+            "root_stress": sum(stress[n][0] for n in top) / len(top),
+        }
 
 
 class GravityBar(Benchmark):
@@ -162,6 +189,7 @@ class GravityBar(Benchmark):
     elements contain the exact (quadratic) displacement field, so they reproduce it to
     print precision on every mesh.
     """
+
     name = "gravity_bar"
     quantities = {"tip_displacement": "displacement", "support_stress": "stress"}
     L, A = 4.0, 1.0
@@ -169,7 +197,7 @@ class GravityBar(Benchmark):
 
     def exact(self):
         rg = self.RHO * self.G
-        tip = -rg * (self.L ** 2 - self.NU * self.A ** 2 / 2) / (2 * self.E)
+        tip = -rg * (self.L**2 - self.NU * self.A**2 / 2) / (2 * self.E)
         return {"tip_displacement": tip, "support_stress": rg * self.L}
 
     def case(self, kind, level):
@@ -189,17 +217,32 @@ class GravityBar(Benchmark):
             lines.append(f"{n},1,1,{rg * nu * (y * y + z * z) / (2 * E):.12g}")
             lines.append(f"{n},2,2,{-nu * rg * L * y / E:.12g}")
             lines.append(f"{n},3,3,{-nu * rg * L * z / E:.12g}")
-        lines += ["*DLOAD", f"EALL,GRAV,{self.G:.12g},-1.,0.,0.",
-                  "*NODE PRINT,NSET=TIP", "U", "*NODE PRINT,NSET=SUPPORT,TOTALS=ONLY", "RF",
-                  "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
-        return Case(self.name, kind, level, A / level, m.dof, "\n".join(lines), {"support": support})
+        lines += [
+            "*DLOAD",
+            f"EALL,GRAV,{self.G:.12g},-1.,0.,0.",
+            "*NODE PRINT,NSET=TIP",
+            "U",
+            "*NODE PRINT,NSET=SUPPORT,TOTALS=ONLY",
+            "RF",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(
+            self.name, kind, level, A / level, m.dof, "\n".join(lines), {"support": support}
+        )
 
     def extract(self, case, dat, frd):
         tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIP")
         stress = outputs.frd_field(frd, "STRESS")
         support = case.probes["support"]
-        return {"tip_displacement": tip.rows[0][0],
-                "support_stress": sum(stress[n][0] for n in support) / len(support)}
+        return {
+            "tip_displacement": tip.rows[0][0],
+            "support_stress": sum(stress[n][0] for n in support) / len(support),
+        }
 
 
 class Lame(Benchmark):
@@ -218,9 +261,13 @@ class Lame(Benchmark):
     2n along the arc (cells of aspect about 1:1.2 at mid-wall), the layer is one radial cell
     thick.
     """
+
     name = "lame"
-    quantities = {"bore_radial_displacement": "displacement", "bore_radial_stress": "stress",
-                  "bore_hoop_stress": "stress"}
+    quantities = {
+        "bore_radial_displacement": "displacement",
+        "bore_radial_stress": "stress",
+        "bore_hoop_stress": "stress",
+    }
     A_IN, B_OUT = 1.0, 2.0
     E, NU, P = 210000.0, 0.3, 100.0
 
@@ -239,8 +286,11 @@ class Lame(Benchmark):
         A, B = self._coefficients()
         a = self.A_IN
         ur = (1 + self.NU) / self.E * ((1 - 2 * self.NU) * A * a + B / a)
-        return {"bore_radial_displacement": ur, "bore_radial_stress": A - B / (a * a),
-                "bore_hoop_stress": A + B / (a * a)}
+        return {
+            "bore_radial_displacement": ur,
+            "bore_radial_stress": A - B / (a * a),
+            "bore_hoop_stress": A + B / (a * a),
+        }
 
     def case(self, kind, level):
         a, b = self.A_IN, self.B_OUT
@@ -250,30 +300,46 @@ class Lame(Benchmark):
             r, t, z = rtz
             return (r * math.cos(t), r * math.sin(t), z)
 
-        m = meshing.block(kind, (level, 2 * level, 1), (b - a, math.pi / 2, thickness),
-                          origin=(a, 0.0, 0.0), mapping=polar)
+        m = meshing.block(
+            kind,
+            (level, 2 * level, 1),
+            (b - a, math.pi / 2, thickness),
+            origin=(a, 0.0, 0.0),
+            mapping=polar,
+        )
         bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), a))
         faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y), a))
-        lines = [f"** Lame cylinder (plane strain quarter), {kind}, level {level}: "
-                 f"internal pressure {self.P:g}"]
+        lines = [
+            f"** Lame cylinder (plane strain quarter), {kind}, level {level}: "
+            f"internal pressure {self.P:g}"
+        ]
         lines += m.inp_lines()
         lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
         lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
-        lines += _nset("ZFACES", m.nodes_where(lambda x, y, z: _close(z, 0) or _close(z, thickness)))
+        lines += _nset(
+            "ZFACES", m.nodes_where(lambda x, y, z: _close(z, 0) or _close(z, thickness))
+        )
         lines += _nset("BORE", bore)
         lines += _material(self.E, self.NU)
         lines += ["*BOUNDARY", "YSYM,2,2", "XSYM,1,1", "ZFACES,3,3", "*STEP", "*STATIC", "*DLOAD"]
         lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
         lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
-        return Case(self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), {"bore": bore,
-                    "angles": {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in bore}})
+        return Case(
+            self.name,
+            kind,
+            level,
+            (b - a) / level,
+            m.dof,
+            "\n".join(lines),
+            {"bore": bore, "angles": {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in bore}},
+        )
 
     def extract(self, case, dat, frd):
         disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
         stress = outputs.frd_field(frd, "STRESS")
         angles = case.probes["angles"]
         ur = sr = st = 0.0
-        for (n,), row in zip(disp.ids, disp.rows):
+        for (n,), row in zip(disp.ids, disp.rows, strict=True):
             ur += row[0] * math.cos(angles[n]) + row[1] * math.sin(angles[n])
         for n, t in angles.items():
             sxx, syy, _, sxy = stress[n][:4]
@@ -281,8 +347,11 @@ class Lame(Benchmark):
             sr += sxx * c * c + syy * s * s + 2 * sxy * c * s
             st += sxx * s * s + syy * c * c - 2 * sxy * c * s
         count = len(angles)
-        return {"bore_radial_displacement": ur / len(disp.rows), "bore_radial_stress": sr / count,
-                "bore_hoop_stress": st / count}
+        return {
+            "bore_radial_displacement": ur / len(disp.rows),
+            "bore_radial_stress": sr / count,
+            "bore_hoop_stress": st / count,
+        }
 
 
 def _squared(t, n):
@@ -317,6 +386,7 @@ class _EllipticQuarter(Benchmark):
     The targets are 3-digit values of the plane-stress (LE1) / fine 3D (LE10) solution, not a
     closed form, so the criterion is the finest mesh within 2%; the rate is only reported.
     """
+
     E, NU = 210000.0, 0.3
     T, Z0 = 1.0, 0.0
     TARGET = 0.0
@@ -335,7 +405,10 @@ class _EllipticQuarter(Benchmark):
         def mapping(p):
             s, theta = _squared(p[0], n_s), p[1] * math.pi / 2
             return ((2 + 1.25 * s) * math.cos(theta), (1 + 1.75 * s) * math.sin(theta), p[2])
-        return meshing.block(kind, self.divisions(level), (1.0, 1.0, self.T), (0.0, 0.0, self.Z0), mapping)
+
+        return meshing.block(
+            kind, self.divisions(level), (1.0, 1.0, self.T), (0.0, 0.0, self.Z0), mapping
+        )
 
     @staticmethod
     def on_outer(x, y, z):
@@ -372,6 +445,7 @@ class NafemsLE1(_EllipticQuarter):
     generalised plane-stress membrane. Value at D = mean over the nodes on the line through D.
     Refinement is in plane: level n = n elements radially, 2n around the quarter.
     """
+
     name = "nafems_le1"
     quantities = {"syy_at_D": "stress"}
     T = 0.05
@@ -392,9 +466,13 @@ class NafemsLE1(_EllipticQuarter):
         constraints = [(n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0))]
         constraints += [(n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0))]
         constraints += [(n, 3, 3) for n in m.nodes_where(lambda x, y, z: _close(z, 0))]
-        dload = [f"{f.element},P{f.number},{-self.PRESSURE:.12g}" for f in m.faces_where(self.on_outer)]
+        dload = [
+            f"{f.element},P{f.number},{-self.PRESSURE:.12g}" for f in m.faces_where(self.on_outer)
+        ]
         d = m.nodes_where(lambda x, y, z: _close(x, 2) and _close(y, 0))
-        return self._deck(kind, level, m, "NAFEMS LE1 elliptic membrane", sorted(constraints), dload, d)
+        return self._deck(
+            kind, level, m, "NAFEMS LE1 elliptic membrane", sorted(constraints), dload, d
+        )
 
 
 class NafemsLE10(_EllipticQuarter):
@@ -406,6 +484,7 @@ class NafemsLE10(_EllipticQuarter):
     levels are even, so the outer face has a node line at z = 0; quadratic elements have
     midside nodes there).
     """
+
     name = "nafems_le10"
     quantities = {"syy_at_D": "stress"}
     T, Z0 = 0.6, -0.3
@@ -421,12 +500,18 @@ class NafemsLE10(_EllipticQuarter):
     def case(self, kind, level):
         m = self.mesh(kind, level)
         outer = set(m.nodes_where(self.on_outer))
-        constraints = [(n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0)) if n not in outer]
-        constraints += [(n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0)) if n not in outer]
+        constraints = [
+            (n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0)) if n not in outer
+        ]
+        constraints += [
+            (n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0)) if n not in outer
+        ]
         constraints += [(n, 1, 2) for n in outer]
         constraints += [(n, 3, 3) for n in outer if _close(m.nodes[n][2], 0)]
-        dload = [f"{f.element},P{f.number},{self.PRESSURE:.12g}"
-                 for f in m.faces_where(lambda x, y, z: _close(z, 0.3))]
+        dload = [
+            f"{f.element},P{f.number},{self.PRESSURE:.12g}"
+            for f in m.faces_where(lambda x, y, z: _close(z, 0.3))
+        ]
         d = [m.node_at((2.0, 0.0, 0.3))]
         return self._deck(kind, level, m, "NAFEMS LE10 thick plate", sorted(constraints), dload, d)
 

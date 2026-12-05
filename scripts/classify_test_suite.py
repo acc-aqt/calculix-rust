@@ -30,14 +30,14 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from regenerate_references import (  # noqa: E402
+from regenerate_references import (
     EXPECTED_VERSION,
     REPO,
     store_reference,
 )
 
 sys.path.insert(0, str(REPO / "bench"))
-from ccx_binary import DEFAULT_CCX, ccx_version  # noqa: E402
+from ccx_binary import DEFAULT_CCX, ccx_version
 
 SUITE_DIR = REPO / "tests" / "suite"
 DECKS = SUITE_DIR / "decks"
@@ -106,7 +106,9 @@ def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / name
         shutil.copytree(job_dir, work)
-        result = subprocess.run([ccx, "-i", name], cwd=work, env=env, capture_output=True, text=True)
+        result = subprocess.run(
+            [ccx, "-i", name], cwd=work, env=env, capture_output=True, text=True
+        )
         if result.returncode != 0:
             return f"ccx 2.24 fails (exit {result.returncode})"
         for suffix in (".dat", ".frd"):

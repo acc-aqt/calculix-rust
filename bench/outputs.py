@@ -2,6 +2,7 @@
 per block, max|a-b| <= 1e-6*max|b| + 1e-12, plus structural equality (same blocks, same rows).
 .frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
 (same rule as tests/common/frd.rs)."""
+
 import math
 import re
 from dataclasses import dataclass, field
@@ -27,7 +28,12 @@ def read_dat(path):
         tokens = text.split()
         # *EL PRINT in an orientation system appends the orientation name (a20).
         label = ()
-        if blocks and len(tokens) > 2 and re.fullmatch(r"\d+", tokens[0]) and not _is_number(tokens[-1]):
+        if (
+            blocks
+            and len(tokens) > 2
+            and re.fullmatch(r"\d+", tokens[0])
+            and not _is_number(tokens[-1])
+        ):
             label, tokens = (tokens[-1],), tokens[:-1]
         try:
             values = [float(t) for t in tokens]
@@ -36,8 +42,10 @@ def read_dat(path):
             continue
         block = blocks[-1]
         if re.fullmatch(r"\d+", tokens[0]) and len(tokens) > 1:
-            block.ids.append(tuple(int(t) for t in tokens[:_id_columns(block.title, tokens)]) + label)
-            values = values[len(block.ids[-1]) - len(label):]
+            block.ids.append(
+                tuple(int(t) for t in tokens[: _id_columns(block.title, tokens)]) + label
+            )
+            values = values[len(block.ids[-1]) - len(label) :]
         else:
             block.ids.append(())
         block.rows.append(values)
@@ -55,7 +63,11 @@ def _is_number(token):
 
 def _id_columns(title, tokens):
     # element blocks print "element ip value..." ; node blocks "node value..."
-    if title.startswith(("stresses", "strains")) and len(tokens) > 2 and re.fullmatch(r"\d+", tokens[1]):
+    if (
+        title.startswith(("stresses", "strains"))
+        and len(tokens) > 2
+        and re.fullmatch(r"\d+", tokens[1])
+    ):
         return 2
     return 1
 
@@ -71,7 +83,7 @@ def read_frd(path):
             blocks.append(block)
         elif line.startswith(" -1") and block is not None:
             block.ids.append((int(line[3:13]),))
-            fields = [line[i:i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
+            fields = [line[i : i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
             block.rows.append([float(f) for f in fields])
             block.last_digit.append([_ulp(f) for f in fields])
         elif line.startswith(" -3"):
@@ -89,13 +101,15 @@ def compare(actual, reference):
     """None if equal within the gate, else a message naming the first offending block."""
     if [b.title for b in actual] != [b.title for b in reference]:
         return f"block structure differs: {[b.title for b in actual]} vs {[b.title for b in reference]}"
-    for a, b in zip(actual, reference):
+    for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return f"{a.title}: rows differ"
         scale = max((abs(v) for row in b.rows for v in row), default=0.0)
         tol = REL * scale + ABS
-        for ident, ra, rb, ua, ub in zip(a.ids, a.rows, b.rows, a.last_digit, b.last_digit):
-            for va, vb, da, db in zip(ra, rb, ua, ub):
+        for ident, ra, rb, ua, ub in zip(
+            a.ids, a.rows, b.rows, a.last_digit, b.last_digit, strict=True
+        ):
+            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
                 if not math.isfinite(va) or abs(va - vb) > tol + max(da, db):
                     return f"{a.title}: row {ident}: {va} vs {vb} (tolerance {tol:.3g})"
     return None
@@ -107,13 +121,13 @@ def gate_ratio(actual, reference):
     if [b.title for b in actual] != [b.title for b in reference]:
         return math.inf
     worst = 0.0
-    for a, b in zip(actual, reference):
+    for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
         scale = max((abs(v) for row in b.rows for v in row), default=0.0)
         tol = REL * scale + ABS
-        for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit):
-            for va, vb, da, db in zip(ra, rb, ua, ub):
+        for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
+            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
                 if not math.isfinite(va):
                     return math.inf
                 worst = max(worst, abs(va - vb) / (tol + max(da, db)))
@@ -124,7 +138,7 @@ def frd_field(blocks, name, step=1):
     """{node: row} of the result block `name` (e.g. 'STRESS') in `step`."""
     for block in blocks:
         if block.title == f"step {step} {name}":
-            return {i[0]: row for i, row in zip(block.ids, block.rows)}
+            return {i[0]: row for i, row in zip(block.ids, block.rows, strict=True)}
     raise KeyError(f"no {name} block for step {step}")
 
 
