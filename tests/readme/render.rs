@@ -122,8 +122,8 @@ impl Row {
 
 fn keyword_status(key: &str) -> Status {
     match KEYWORDS.iter().find(|k| k.name == key).map(|k| k.handling) {
-        Some(Handling::Ordered(_) | Handling::BeforeOrdering) => Status::Supported,
-        Some(Handling::Skipped) => Status::AcceptedNoEffect,
+        Some(Handling::Ordered { .. } | Handling::BeforeOrdering) => Status::Supported,
+        Some(Handling::Skipped | Handling::SkippedIf(_)) => Status::AcceptedNoEffect,
         None => Status::NotSupported,
     }
 }
@@ -172,8 +172,8 @@ pub struct Tables {
 }
 
 impl Tables {
-    /// The inventory rows, plus keywords that ccx-rs skips but CalculiX does not know (the bare
-    /// `*` card excepted), each table sorted by name.
+    /// The inventory rows, plus keywords that ccx-rs skips but CalculiX does not know (hidden
+    /// entries excepted), each table sorted by name.
     pub fn new(inventory: &Inventory, notes: &Notes) -> Self {
         let rows = |kind, items: &[Item]| -> Vec<Row> {
             items
@@ -185,7 +185,7 @@ impl Tables {
         let known: Vec<String> = inventory.keywords.iter().map(Item::key).collect();
         let ccx_rs_only = KEYWORDS
             .iter()
-            .filter(|k| k.name != "*" && !known.contains(&keyword_key(k.name)))
+            .filter(|k| !k.hidden && !known.contains(&keyword_key(k.name)))
             .map(|k| Item {
                 name: k.name.to_string(),
                 source: Some("ccx-rs".to_string()),

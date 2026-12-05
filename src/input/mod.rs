@@ -41,14 +41,13 @@ pub fn read_deck(path: &str) -> Result<Deck> {
             }
             _ => {}
         }
-        if let Some(keyword) = ordered_keyword(&card)? {
-            cards.push((keyword, card));
+        if let Some((order, read)) = ordered_reader(&card)? {
+            cards.push((order, read, card));
         }
     }
-    cards.sort_by_key(|(keyword, _)| keyword.order());
+    cards.sort_by_key(|(order, ..)| *order);
     let mut reader = DeckReader::default();
-    for (keyword, card) in &cards {
-        let read = keyword.read.expect("ordered keywords have a reader");
+    for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
     }
     let mut deck = reader.finish()?;
@@ -57,61 +56,81 @@ pub fn read_deck(path: &str) -> Result<Deck> {
 }
 
 /// How the reader treats a keyword.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum Handling {
-    /// Read in ccx's processing order: cards are processed by ascending order value (keystart.f:
-    /// NODE, ELEMENT, NSET, ELSET, SURFACE, TRANSFORM, MATERIAL, ORIENTATION, ..., AMPLITUDE,
-    /// ..., then the rest in file order), keeping file order within one value. Gaps leave room
-    /// for categories ccx-rs does not support yet.
-    Ordered(u8),
+    /// Read by `read` in ccx's processing order: cards are processed by ascending `order`
+    /// (keystart.f: NODE, ELEMENT, NSET, ELSET, SURFACE, TRANSFORM, MATERIAL, ORIENTATION, ...,
+    /// AMPLITUDE, ..., then the rest in file order), keeping file order within one value. Gaps
+    /// leave room for categories ccx-rs does not support yet.
+    Ordered { order: u8, read: Reader },
     /// Handled while reading the file, before ordering (`*HEADING`, `*INCLUDE`).
     BeforeOrdering,
     /// Skipped with its data lines because it cannot affect a supported analysis: ccx ignores
     /// it or uses it only for features (heat transfer, dynamics, fluids, electromagnetics,
     /// restart files, nonlinear increment control) whose activating keywords are themselves
-    /// unsupported. `*RESTART` is skipped only with WRITE and without READ.
+    /// unsupported.
     Skipped,
+    /// Skipped like `Skipped` when the card meets the condition, otherwise unsupported
+    /// (`*RESTART` only with WRITE and without READ).
+    SkippedIf(SkipCondition),
 }
 
-type ReadFn = fn(&mut DeckReader, &Card) -> Result<()>;
+/// Reads one card of an `Ordered` keyword into the deck.
+#[derive(Debug, Clone, Copy)]
+pub struct Reader(fn(&mut DeckReader, &Card) -> Result<()>);
+
+/// When a `SkippedIf` card is skipped rather than unsupported.
+#[derive(Debug, Clone, Copy)]
+pub struct SkipCondition(fn(&Card) -> bool);
 
 /// A keyword ccx-rs accepts; every keyword not in `KEYWORDS` is a hard error.
 pub struct Keyword {
     /// Blank-stripped uppercase name, e.g. `*SOLIDSECTION`.
     pub name: &'static str,
     pub handling: Handling,
-    read: Option<ReadFn>,
+    /// Not a keyword of its own (the bare `*` card), so left out of feature listings.
+    pub hidden: bool,
 }
 
 impl Keyword {
-    const fn ordered(name: &'static str, order: u8, read: ReadFn) -> Self {
+    const fn new(name: &'static str, handling: Handling) -> Self {
         Keyword {
             name,
-            handling: Handling::Ordered(order),
-            read: Some(read),
+            handling,
+            hidden: false,
         }
+    }
+
+    const fn ordered(
+        name: &'static str,
+        order: u8,
+        read: fn(&mut DeckReader, &Card) -> Result<()>,
+    ) -> Self {
+        Keyword::new(
+            name,
+            Handling::Ordered {
+                order,
+                read: Reader(read),
+            },
+        )
     }
 
     const fn before_ordering(name: &'static str) -> Self {
-        Keyword {
-            name,
-            handling: Handling::BeforeOrdering,
-            read: None,
-        }
+        Keyword::new(name, Handling::BeforeOrdering)
     }
 
     const fn skipped(name: &'static str) -> Self {
-        Keyword {
-            name,
-            handling: Handling::Skipped,
-            read: None,
-        }
+        Keyword::new(name, Handling::Skipped)
     }
 
-    fn order(&self) -> u8 {
-        match self.handling {
-            Handling::Ordered(order) => order,
-            _ => unreachable!("{} is not read in processing order", self.name),
+    const fn skipped_if(name: &'static str, condition: fn(&Card) -> bool) -> Self {
+        Keyword::new(name, Handling::SkippedIf(SkipCondition(condition)))
+    }
+
+    const fn hidden(self) -> Self {
+        Keyword {
+            hidden: true,
+            ..self
         }
     }
 }
@@ -144,7 +163,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
     Keyword::before_ordering("*HEADING"),
     Keyword::before_ordering("*INCLUDE"),
-    Keyword::skipped("*"),
+    Keyword::skipped("*").hidden(),
     Keyword::skipped("*PART"),
     Keyword::skipped("*ENDPART"),
     Keyword::skipped("*ASSEMBLY"),
@@ -163,24 +182,22 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::skipped("*ELECTRICALCONDUCTIVITY"),
     Keyword::skipped("*MAGNETICPERMEABILITY"),
     Keyword::skipped("*CONTROLS"),
-    Keyword::skipped("*RESTART"),
+    Keyword::skipped_if("*RESTART", is_restart_write_only),
 ];
 
-/// The `KEYWORDS` entry of a card that is read in processing order; `None` if the card is
-/// skipped, and an "unsupported keyword" error if ccx-rs does not handle it.
-fn ordered_keyword(card: &Card) -> Result<Option<&'static Keyword>> {
+/// The processing order and reader of a card that is read in processing order; `None` if the
+/// card is skipped or was already handled while reading the file, and an "unsupported keyword"
+/// error if ccx-rs does not handle it.
+fn ordered_reader(card: &Card) -> Result<Option<(u8, Reader)>> {
     let unsupported = || card.error(format!("unsupported keyword {}", card.keyword));
     let keyword = KEYWORDS
         .iter()
         .find(|k| k.name == card.keyword)
         .ok_or_else(unsupported)?;
     match keyword.handling {
-        Handling::Ordered(_) => Ok(Some(keyword)),
-        Handling::Skipped if keyword.name == "*RESTART" && !is_restart_write_only(card) => {
-            Err(unsupported())
-        }
-        Handling::Skipped => Ok(None),
-        Handling::BeforeOrdering => unreachable!("{} is handled before ordering", keyword.name),
+        Handling::Ordered { order, read } => Ok(Some((order, read))),
+        Handling::SkippedIf(SkipCondition(skip)) if !skip(card) => Err(unsupported()),
+        Handling::SkippedIf(_) | Handling::Skipped | Handling::BeforeOrdering => Ok(None),
     }
 }
 
@@ -1374,4 +1391,35 @@ fn positive_id(data: &DataLine, index: usize) -> Result<usize> {
                 index + 1
             ))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn order(name: &str) -> u8 {
+        match KEYWORDS.iter().find(|k| k.name == name).map(|k| k.handling) {
+            Some(Handling::Ordered { order, .. }) => order,
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn keywords_follow_ccx_processing_order() {
+        assert!(order("*NODE") < order("*ELEMENT"));
+        assert!(order("*ELEMENT") < order("*NSET"));
+        assert!(order("*NSET") < order("*ELSET"));
+        assert!(order("*MATERIAL") == order("*ELASTIC"));
+        assert!(order("*AMPLITUDE") < order("*STEP"));
+        assert_eq!(order("*STATIC"), order("*ENDSTEP"));
+    }
+
+    #[test]
+    fn keyword_names_are_unique() {
+        let mut names: Vec<_> = KEYWORDS.iter().map(|k| k.name).collect();
+        names.sort();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before);
+    }
 }
