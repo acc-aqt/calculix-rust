@@ -2,7 +2,8 @@
 """Benchmark report: regenerates bench/REPORT.md and its plots from the result CSVs.
 
 Reads <results>/accuracy.csv, accuracy_summary.csv, perf.csv, suite.csv (and
-environment.csv if present) plus <suite-dir>/classification.txt, and writes the Markdown
+environment.csv if present), <suite-dir>/classification.txt and the "report"-tagged entries of
+docs/ccx-notes.toml (shared with the README), and writes the Markdown
 report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
 --rerun measures again first (release build, then the named harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~1 min
@@ -24,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,6 +43,7 @@ PYTHON = sys.executable
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write"]
 SOFT_GOAL_DOFS = 100_000
 HARNESSES = ("accuracy", "suite", "perf")
+NOTES = REPO / "docs/ccx-notes.toml"
 
 # Light-mode chart system (dataviz reference palette, validated per subset in use).
 SURFACE, INK, INK_2, GRID, AXIS = "#ffffff", "#191919", "#666666", "#e7e7e7", "#c2c2c2"
@@ -54,75 +57,15 @@ LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6"]
 QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15"]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
-# Behaviour that deliberately differs from ccx 2.24 (decided and verified during v1).
-DIFFERENCES = [
-    ("Singular models", "ccx 2.24 does not detect rigid-body modes from missing boundary "
-     "conditions: it exits 0 with displacements of about 1e11-1e12. ccx-rs stops with "
-     "\"the stiffness matrix is singular\" and a non-zero exit code. Such decks are not "
-     "compared against ccx."),
-    ("Unknown keywords and parameters", "ccx warns and skips a card it cannot interpret. "
-     "ccx-rs stops with a hard error naming the keyword (or parameter) and line, except for a "
-     "small whitelist of keywords that cannot change v1 results (*HEADING, *RESTART,WRITE, "
-     "thermal material data, ...)."),
-    ("Exact keyword matching", "ccx matches keyword and parameter names as prefixes of the "
-     "blank-stripped text (*STATICS is read as *STATIC; Abaqus *ELEMENT OUTPUT as *ELEMENT). "
-     "ccx-rs matches names exactly and rejects the rest. Parameter values keep ccx's prefix "
-     "rules where ccx documents them (TYPE=ISO*, ORTHO*, ENGINEERING CONSTANTS*)."),
-    ("Long real fields", "ccx 2.24 reads real numbers as 20 characters and silently truncates "
-     "longer fields (-9.52380952380952e-05 becomes -9.52). ccx-rs reads the full field and "
-     "prints a warning with file and line that ccx would truncate it. The "
-     "benchmark generators write at most 20 characters so both solvers see the same model."),
-    ("*EQUATION with a repeated DOF", "a ccx 2.24 defect: a DOF that appears twice in one "
-     "equation (and is not cascaded) gives unbalanced reactions. ccx-rs merges the terms and "
-     "gives balanced reactions. Such decks are not used in ccx comparisons."),
-    ("*EQUATION cycles", "ccx-rs resolves mutually dependent equations by Gauss-Jordan "
-     "elimination like ccx's cascade. Only a dependent coefficient that becomes zero is an "
-     "error; ccx warns and substitutes 1e-5 times the smallest coefficient."),
-    ("ERROR block in the .frd", "ccx-rs implements ccx's stress error estimator, so *EL FILE "
-     "with S writes the same ERROR block and block numbering as ccx. Element types for which "
-     "ccx has no heuristic (C3D8R, C3D4, C3D6) get 0, as in ccx. Under exactly uniform "
-     "hydrostatic stress the block is cube-root round-off noise in both solvers, so such decks "
-     "request E instead of S for the comparison."),
-    ("Cylindrical *ORIENTATION", "*ORIENTATION, SYSTEM=C needs a material matrix per "
-     "integration point and is a hard error in ccx-rs; SYSTEM=R is supported. (*TRANSFORM, "
-     "TYPE=C for boundary conditions and loads is supported.)"),
-    ("*BOUNDARY, FIXED limits", "FIXED combined with AMPLITUDE, or FIXED on *TRANSFORM-ed "
-     "nodes, is a hard error: ccx would apply the global component of the previous "
-     "displacement to the local DOF."),
-    ("Empty sets with a section", "an *ELSET with no members that is then given a *SOLID "
-     "SECTION (test deck opt2) is rejected. The ccx development source also errors; ccx 2.24 "
-     "runs with section-less elements, which is undefined behaviour."),
-    ("Input limits", "ccx splits lines longer than 1319 characters and truncates fields longer "
-     "than 132 characters; ccx-rs does neither. More than 16 fields on a data line is an "
-     "error. *INCLUDE nests up to 9 levels."),
-    ("*STATIC solver choice", "SOLVER=SPOOLES, PARDISO and PASTIX (and the default) are "
-     "accepted: they are direct solvers with the same results, and ccx-rs uses its own sparse "
-     "Cholesky for all of them. ITERATIVE SCALING / ITERATIVE CHOLESKY (converged only to "
-     "ccx's iterative tolerance) and unknown values are hard errors, so the test decks beampic "
-     "and beampis are unsupported rather than compared."),
-    ("Run stamps", "the .frd header says VERSION \"ccx-rs x.y.z\", DATE/TIME are UTC and "
-     "COMPILETIME is blank; comparisons skip these lines."),
-]
-
-# Where the CalculiX development source (the formulation reference) and the ccx 2.24 binary
-# (the output reference) differ. ccx-rs is judged against 2.24 output.
-DEV_DIFFERENCES = [
-    ("Reference outputs", "the test suite's *.dat.ref / *.frd.ref files come from the "
-     "development branch. They are not used: every reference (tests/reference, "
-     "tests/suite/reference, the benchmark runs) is regenerated with the ccx 2.24 binary."),
-    (".frd VERSION header", "the development source (frd.c) writes \"1UVERSION Version "
-     "DEVELOPMENT\"; the 2.24 binary writes \"Version 2.24\" on a shorter (65-character) line. "
-     "ccx-rs writes \"ccx-rs x.y.z\" (see Run stamps below); the comparison skips the line."),
-    ("C3D8R / C3D20R in the .frd", "ccx 2.24 writes C3D8R and C3D20R as ordinary frd type-1 / "
-     "type-4 elements with their own nodes, without expanding them into other element "
-     "representations. ccx-rs follows the 2.24 binary (verified on the element-type decks), not "
-     "the development source."),
-    ("Empty sets with a section", "test deck opt2 gives a *SOLID SECTION to empty *ELSETs: "
-     "the development source errors (\"set not defined\"), ccx 2.24 runs with section-less "
-     "elements. ccx-rs follows the development source and rejects the deck (see below)."),
-]
-
 # ---------------------------------------------------------------- inputs
+
+def read_notes(path):
+    """The entries of each list in the notes file that are tagged for the report."""
+    with open(path, "rb") as f:
+        notes = tomllib.load(f)
+    return {kind: [e for e in notes.get(kind, []) if "report" in e["render"]]
+            for kind in ("differences", "tolerance_decisions", "comparison_notes", "dev_vs_2_24")}
+
 
 def read_csv(path):
     if not path.exists():
@@ -512,23 +455,15 @@ def accuracy_section(rows, summary, plots):
     return out
 
 
-def agreement_section(rows, summary, suite, plots):
+def agreement_section(rows, summary, suite, plots, notes):
     out = ["## Agreement between ccx-rs and ccx 2.24", "",
            "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12, with "
            "identical block structure. Gate ratio = worst max|a-b| / allowed difference over all "
-           "blocks of a run: <= 1 passes, 0 = identical. Two decisions refine the spec gate "
-           "(both maintainer-approved during v1):", "",
-           "- **.frd last printed digit**: the .frd prints values as %12.5E, i.e. 6 significant "
-           "digits, so two results that agree to 1e-9 can still print one unit apart in the last "
-           "digit, and a pure 1e-6 relative gate is unattainable there. The .frd gate therefore "
-           "adds one unit in the last printed digit of the larger value to the allowed "
-           "difference. The .dat (7 digits, %13.6E) uses the plain gate.",
-           "- **TOTALS against the set's RF scale**: a *NODE PRINT TOTALS=YES row sums the "
-           "reaction forces of a set. Over a set that mixes free and supported nodes the total "
-           "cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The "
-           "total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same "
-           "set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps "
-           "the plain gate.", ""]
+           "blocks of a run: <= 1 passes, 0 = identical. These decisions refine the spec gate "
+           "(maintainer-approved during v1):", ""]
+    out += entry_lines(notes["tolerance_decisions"]) + [""]
+    out += ["How specific outputs are compared:", ""]
+    out += entry_lines(notes["comparison_notes"]) + [""]
     by_benchmark = {}
     for s in summary:
         by_benchmark.setdefault(s["benchmark"], []).append(s)
@@ -764,13 +699,23 @@ def soft_goal_section(perf):
     return out
 
 
-def differences_section():
+def markdown(text):
+    return text.replace("*", "\\*").replace("|", "\\|")
+
+
+def entry_lines(entries):
+    return [f"- **{markdown(e['title'])}**: {markdown(e['text'])}" for e in entries]
+
+
+def differences_section(notes):
     out = ["## CalculiX development source vs ccx 2.24", "",
            "ccx-rs follows the development source for formulations and is judged against ccx "
            "2.24 output. Where the two differ:", ""]
-    out += [f"- **{title}**: {text}" for title, text in DEV_DIFFERENCES]
-    out += ["", "## Deliberate behavioural differences from ccx 2.24", ""]
-    out += [f"- **{title}**: {text}" for title, text in DIFFERENCES]
+    out += entry_lines(notes["dev_vs_2_24"])
+    out += ["", "## Deliberate behavioural differences from ccx 2.24", "",
+            table(["What", "ccx 2.24", "ccx-rs", "Why"],
+                  [[markdown(d[key]) for key in ("what", "ccx", "ccx_rs", "why")]
+                   for d in notes["differences"]])]
     return out
 
 
@@ -804,7 +749,7 @@ def headline(summary, suite, classification, perf):
             f"{counts.get('unsupported', 0)} unsupported."]
 
 
-def build_report(results, suite_dir, report, environment):
+def build_report(results, suite_dir, report, environment, notes):
     rows = read_csv(results / "accuracy.csv")
     summary = read_csv(results / "accuracy_summary.csv")
     perf = read_csv(results / "perf.csv")
@@ -821,11 +766,11 @@ def build_report(results, suite_dir, report, environment):
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
     lines += environment_section(environment, perf) + [""]
     lines += accuracy_section(rows, summary, plots) + [""]
-    lines += agreement_section(rows, summary, suite, plots) + [""]
+    lines += agreement_section(rows, summary, suite, plots, notes) + [""]
     lines += coverage_section(classification, suite) + [""]
     lines += performance + [""]
     lines += soft_goal + [""]
-    lines += differences_section() + [""]
+    lines += differences_section(notes) + [""]
     report.write_text("\n".join(lines))
 
 
@@ -835,6 +780,7 @@ def main():
     parser.add_argument("--results", type=Path, default=REPO / "bench/results")
     parser.add_argument("--suite-dir", type=Path, default=REPO / "tests/suite")
     parser.add_argument("--report", type=Path, default=REPO / "bench/REPORT.md")
+    parser.add_argument("--notes", type=Path, default=NOTES)
     parser.add_argument("--ccx", type=Path, default=Path(os.environ.get("CCX", DEFAULT_CCX)))
     args = parser.parse_args()
     rerun = set(HARNESSES) if args.rerun == "all" else {h for h in args.rerun.split(",") if h}
@@ -852,7 +798,7 @@ def main():
     if "perf" in rerun:
         run_perf(args.results)
     environment = read_environment(environment_file) or collect_environment(args.ccx)
-    build_report(args.results, args.suite_dir, args.report, environment)
+    build_report(args.results, args.suite_dir, args.report, environment, read_notes(args.notes))
     print(f"wrote {args.report} and plots in {args.report.parent / 'plots'}")
 
 

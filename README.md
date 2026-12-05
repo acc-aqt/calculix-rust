@@ -1,0 +1,326 @@
+# ccx-rs
+
+ccx-rs is a Rust reimplementation of [CalculiX CrunchiX](http://www.calculix.de/) (`ccx`), the
+finite element solver. It reads the same input decks and writes the same `.dat` and `.frd` result
+files. It covers linear static analysis with solid elements. Its output is checked against
+ccx 2.24 on CalculiX's own test decks, on analytical solutions and on NAFEMS benchmarks.
+
+## Build
+
+ccx-rs needs a stable Rust toolchain (edition 2024).
+
+```sh
+cargo build --release
+cargo test --release
+```
+
+The binary is `target/release/ccx-rs`.
+
+## Usage
+
+```sh
+ccx-rs -i job            # reads job.inp, writes job.dat and job.frd
+ccx-rs -i job --timing   # also prints the wall-clock time of each phase to stderr
+ccx-rs --check -i job    # only reads the deck: exit 0 if every feature it uses is supported
+```
+
+Like ccx, the solver uses `OMP_NUM_THREADS` threads (default: all cores). An unsupported keyword,
+parameter or element type is a hard error that names the card and its line.
+
+## Links
+
+- [Benchmark report](bench/REPORT.md): accuracy against analytical solutions, NAFEMS benchmarks
+  and ccx 2.24, and performance.
+- [License](LICENSE): GPL-2.0-or-later, like CalculiX.
+
+<!-- BEGIN GENERATED: migration status (tests/readme) -->
+## Migration status
+
+**30 of 643 CalculiX test decks** (4.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+
+Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
+
+### Analysis procedures
+
+| Name | Status | Note | Decks using | Blocked only by this |
+| --- | --- | --- | --- | --- |
+| `*BUCKLE` | Not supported |  | 3 | 3 |
+| `*CFD` | Not supported |  | 16 | 0 |
+| `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
+| `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
+| `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
+| `*DYNAMIC` | Not supported |  | 54 | 19 |
+| `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
+| `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
+| `*FREQUENCY` | Not supported |  | 90 | 7 |
+| `*GREEN` | Not supported |  | 6 | 3 |
+| `*HEAT TRANSFER` | Not supported |  | 131 | 3 |
+| `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
+| `*NO ANALYSIS` | Not supported |  | 1 | 1 |
+| `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
+| `*SENSITIVITY` | Not supported |  | 27 | 0 |
+| `*STATIC` | Partial | Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
+| `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
+| `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
+| `*VISCO` | Not supported |  | 7 | 0 |
+
+<details>
+<summary>Element types: 8 of 68 supported</summary>
+
+| Name | Status | Note | Decks using | Blocked only by this |
+| --- | --- | --- | --- | --- |
+| `B21` | Not supported |  | 0 | 0 |
+| `B31` | Not supported |  | 9 | 0 |
+| `B31R` | Not supported |  | 0 | 0 |
+| `B32` | Not supported |  | 13 | 0 |
+| `B32R` | Not supported |  | 10 | 0 |
+| `C3D10` | Supported |  | 22 | — |
+| `C3D10T` | Not supported |  | 0 | 0 |
+| `C3D15` | Supported |  | 3 | — |
+| `C3D20` | Supported |  | 81 | — |
+| `C3D20R` | Supported |  | 217 | — |
+| `C3D4` | Supported |  | 0 | — |
+| `C3D6` | Supported |  | 2 | — |
+| `C3D8` | Supported |  | 97 | — |
+| `C3D8I` | Not supported |  | 5 | 2 |
+| `C3D8R` | Supported |  | 4 | — |
+| `CAX3` | Not supported |  | 0 | 0 |
+| `CAX4` | Not supported |  | 0 | 0 |
+| `CAX4R` | Not supported |  | 0 | 0 |
+| `CAX6` | Not supported |  | 2 | 1 |
+| `CAX8` | Not supported |  | 14 | 0 |
+| `CAX8R` | Not supported |  | 4 | 1 |
+| `CPE3` | Not supported |  | 0 | 0 |
+| `CPE4` | Not supported |  | 2 | 1 |
+| `CPE4R` | Not supported |  | 0 | 0 |
+| `CPE6` | Not supported |  | 0 | 0 |
+| `CPE8` | Not supported |  | 5 | 2 |
+| `CPE8R` | Not supported |  | 1 | 0 |
+| `CPS3` | Not supported |  | 0 | 0 |
+| `CPS4` | Not supported |  | 1 | 1 |
+| `CPS4R` | Not supported |  | 0 | 0 |
+| `CPS6` | Not supported |  | 0 | 0 |
+| `CPS8` | Not supported |  | 2 | 0 |
+| `CPS8R` | Not supported |  | 5 | 2 |
+| `D` | Not supported |  | 105 | 0 |
+| `DASHPOTA` | Not supported |  | 4 | 0 |
+| `DC3D10` | Not supported |  | 0 | 0 |
+| `DC3D15` | Not supported |  | 0 | 0 |
+| `DC3D20` | Not supported |  | 0 | 0 |
+| `DC3D4` | Not supported |  | 0 | 0 |
+| `DC3D6` | Not supported |  | 0 | 0 |
+| `DC3D8` | Not supported |  | 0 | 0 |
+| `DCOUP3D` | Not supported |  | 9 | 0 |
+| `F3D4` | Not supported |  | 0 | 0 |
+| `F3D6` | Not supported |  | 0 | 0 |
+| `F3D8` | Not supported |  | 15 | 0 |
+| `F3D8R` † | Not supported |  | 1 | 0 |
+| `GAPUNI` | Not supported |  | 2 | 0 |
+| `M3D3` | Not supported |  | 1 | 0 |
+| `M3D4` | Not supported |  | 1 | 0 |
+| `M3D4R` | Not supported |  | 0 | 0 |
+| `M3D6` | Not supported |  | 0 | 0 |
+| `M3D8` | Not supported |  | 1 | 0 |
+| `M3D8R` | Not supported |  | 0 | 0 |
+| `MASS` | Not supported |  | 4 | 0 |
+| `S3` | Not supported |  | 5 | 0 |
+| `S4` | Not supported |  | 0 | 0 |
+| `S4R` | Not supported |  | 0 | 0 |
+| `S6` | Not supported |  | 2 | 0 |
+| `S8` | Not supported |  | 20 | 1 |
+| `S8R` | Not supported |  | 20 | 1 |
+| `SPRING1` | Not supported |  | 1 | 0 |
+| `SPRING2` | Not supported |  | 1 | 0 |
+| `SPRINGA` | Not supported |  | 15 | 0 |
+| `T2D2` | Not supported |  | 1 | 0 |
+| `T3D2` | Not supported |  | 2 | 1 |
+| `T3D3` | Not supported |  | 1 | 1 |
+| `U1` † | Not supported |  | 3 | 0 |
+| `US3` † | Not supported |  | 6 | 0 |
+
+</details>
+
+<details>
+<summary>Keywords: 25 of 155 supported</summary>
+
+| Name | Status | Note | Decks using | Blocked only by this |
+| --- | --- | --- | --- | --- |
+| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
+| `*ASSEMBLY` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 0 | — |
+| `*BASE MOTION` | Not supported |  | 2 | 0 |
+| `*BEAM SECTION` | Not supported |  | 35 | 0 |
+| `*BEAMGENERALSECTION` † | Not supported |  | 0 | 0 |
+| `*BOUNDARY` | Partial | Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. FIXED cannot be combined with AMPLITUDE= or used on \*TRANSFORM-ed nodes. No USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE. | 617 | — |
+| `*BOUNDARYF` † | Not supported |  | 0 | 0 |
+| `*BUCKLE` | Not supported |  | 3 | 3 |
+| `*CFD` | Not supported |  | 16 | 0 |
+| `*CFLUX` | Not supported |  | 6 | 0 |
+| `*CHANGE CONTACT TYPE` | Not supported |  | 2 | 0 |
+| `*CHANGE FRICTION` | Not supported |  | 2 | 0 |
+| `*CHANGE MATERIAL` | Not supported |  | 2 | 0 |
+| `*CHANGE PLASTIC` | Not supported |  | 2 | 0 |
+| `*CHANGE SOLID SECTION` | Not supported |  | 2 | 1 |
+| `*CHANGE SURFACE BEHAVIOR` | Not supported |  | 1 | 0 |
+| `*CLEARANCE` | Not supported |  | 1 | 0 |
+| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP= and AMPLITUDE=. No USER, SUBMODEL, SECTOR, TIME DELAY, LOAD CASE or OMEGA0. | 239 | — |
+| `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
+| `*CONDUCTIVITY` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 95 | — |
+| `*CONSTRAINT` | Not supported |  | 3 | 0 |
+| `*CONTACT DAMPING` | Not supported |  | 3 | 0 |
+| `*CONTACT FILE` | Not supported |  | 14 | 0 |
+| `*CONTACT OUTPUT` | Not supported |  | 0 | 0 |
+| `*CONTACT PAIR` | Not supported |  | 74 | 0 |
+| `*CONTACT PRINT` | Not supported |  | 10 | 0 |
+| `*CONTROLS` | Accepted (no effect) | Controls the nonlinear iteration; a linear static step has none. | 15 | — |
+| `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
+| `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
+| `*COUPLING` | Not supported |  | 15 | 0 |
+| `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
+| `*CREEP` | Not supported |  | 6 | 0 |
+| `*CYCLIC HARDENING` | Not supported |  | 1 | 0 |
+| `*CYCLIC SYMMETRY MODEL` | Not supported |  | 32 | 0 |
+| `*DAMAGE INITIATION` | Not supported |  | 2 | 0 |
+| `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
+| `*DASHPOT` | Not supported |  | 4 | 0 |
+| `*DEFORMATION PLASTICITY` | Not supported |  | 4 | 1 |
+| `*DENSITY` | Partial | One constant value (used by GRAV loads). No temperature dependence. | 342 | — |
+| `*DEPVAR` | Not supported |  | 3 | 0 |
+| `*DESIGN RESPONSE` | Not supported |  | 27 | 0 |
+| `*DESIGN VARIABLES` | Not supported |  | 27 | 0 |
+| `*DFLUX` | Not supported |  | 6 | 0 |
+| `*DISTRIBUTING` | Not supported |  | 9 | 0 |
+| `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
+| `*DISTRIBUTION` | Not supported |  | 2 | 2 |
+| `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
+| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces) and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads. | 159 | — |
+| `*DSLOAD` | Not supported |  | 4 | 1 |
+| `*DYNAMIC` | Not supported |  | 54 | 19 |
+| `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
+| `*EL PRINT` | Partial | Outputs S and E, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
+| `*ELASTIC` | Partial | TYPE=ISO, ORTHO and ENGINEERING CONSTANTS at one temperature. No TYPE=ANISO and no temperature tables. | 476 | — |
+| `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
+| `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
+| `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. | 637 | — |
+| `*ELEMENT OUTPUT` | Not supported |  | 0 | 0 |
+| `*ELSET` | Supported |  | 233 | — |
+| `*END STEP` | Supported |  | 642 | — |
+| `*ENDASSEMBLY` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 2 | — |
+| `*ENDINSTANCE` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 0 | — |
+| `*ENDPART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 0 | — |
+| `*EQUATION` | Partial | Translational DOFs 1-3, before the first \*STEP only. No REMOVE or REMOVE ALL. | 59 | — |
+| `*EXPANSION` | Accepted (no effect) | Thermal expansion: ccx-rs has no temperature loads, so it has no effect. | 63 | — |
+| `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
+| `*FILM` | Not supported |  | 14 | 0 |
+| `*FILTER` | Not supported |  | 14 | 0 |
+| `*FLUID CONSTANTS` | Accepted (no effect) | Only used by fluid and network analyses, which ccx-rs does not support. | 115 | — |
+| `*FLUID SECTION` | Not supported |  | 105 | 0 |
+| `*FREQUENCY` | Not supported |  | 90 | 7 |
+| `*FRICTION` | Not supported |  | 34 | 0 |
+| `*GAP` | Not supported |  | 2 | 0 |
+| `*GAP CONDUCTANCE` | Not supported |  | 3 | 0 |
+| `*GAP HEAT GENERATION` | Not supported |  | 2 | 0 |
+| `*GEOMETRIC CONSTRAINT` | Not supported |  | 0 | 0 |
+| `*GEOMETRIC TOLERANCES` | Not supported |  | 1 | 0 |
+| `*GREEN` | Not supported |  | 6 | 3 |
+| `*HCF` | Not supported |  | 2 | 0 |
+| `*HEADING` | Supported |  | 304 | — |
+| `*HEAT TRANSFER` | Not supported |  | 131 | 3 |
+| `*HYPERELASTIC` | Not supported |  | 2 | 2 |
+| `*HYPERFOAM` | Not supported |  | 1 | 1 |
+| `*INCLUDE` | Supported |  | 1 | — |
+| `*INITIAL CONDITIONS` | Not supported |  | 167 | 4 |
+| `*INITIAL MESH` | Not supported |  | 0 | 0 |
+| `*INITIAL STRAIN INCREASE` | Not supported |  | 1 | 0 |
+| `*INSTANCE` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too, so instance positioning data is ignored as in ccx. | 0 | — |
+| `*KINEMATIC` | Not supported |  | 6 | 0 |
+| `*MAGNETIC PERMEABILITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
+| `*MASS` | Not supported |  | 4 | 0 |
+| `*MASSFLOW` † | Not supported |  | 0 | 0 |
+| `*MATERIAL` | Supported |  | 632 | — |
+| `*MATRIX ASSEMBLE` | Not supported |  | 4 | 2 |
+| `*MEMBRANE` † | Accepted (no effect) | Not a CalculiX keyword (test deck c3d6 uses it); ccx skips it as unknown and ccx-rs skips it too. | 1 | — |
+| `*MEMBRANE SECTION` | Not supported |  | 3 | 0 |
+| `*MODAL DAMPING` | Not supported |  | 22 | 0 |
+| `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
+| `*MODEL CHANGE` | Not supported |  | 10 | 4 |
+| `*MOHR COULOMB` | Not supported |  | 2 | 0 |
+| `*MOHR COULOMB HARDENING` | Not supported |  | 2 | 0 |
+| `*MPC` | Not supported |  | 11 | 7 |
+| `*NETWORK MPC` | Not supported |  | 1 | 0 |
+| `*NO ANALYSIS` | Not supported |  | 1 | 1 |
+| `*NODAL THICKNESS` | Not supported |  | 12 | 0 |
+| `*NODE` | Supported |  | 638 | — |
+| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 174 | — |
+| `*NODE OUTPUT` | Not supported |  | 0 | 0 |
+| `*NODE PRINT` | Partial | Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME POINTS. | 401 | — |
+| `*NORMAL` | Not supported |  | 1 | 0 |
+| `*NSET` | Supported |  | 474 | — |
+| `*OBJECTIVE` | Not supported |  | 3 | 0 |
+| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation. No SYSTEM=C, other DEFINITION or distributions. | 21 | — |
+| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. | 1 | — |
+| `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
+| `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
+| `*PLASTIC` | Not supported |  | 23 | 7 |
+| `*PRE-TENSION SECTION` | Not supported |  | 9 | 0 |
+| `*RADIATE` | Not supported |  | 10 | 0 |
+| `*RANDOMFIELD` † | Not supported |  | 0 | 0 |
+| `*RATE DEPENDENT` | Not supported |  | 2 | 0 |
+| `*REFINE MESH` | Not supported |  | 11 | 8 |
+| `*RESTART` | Accepted (no effect) | Only WRITE without READ is accepted, and ccx-rs writes no restart file. READ is rejected. | 9 | — |
+| `*RETAINED NODAL DOFS` | Not supported |  | 4 | 0 |
+| `*RIGID BODY` | Not supported |  | 4 | 3 |
+| `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
+| `*SECTION PRINT` | Not supported |  | 15 | 1 |
+| `*SELECT CYCLIC SYMMETRY MODES` | Not supported |  | 24 | 0 |
+| `*SENSITIVITY` | Not supported |  | 27 | 0 |
+| `*SHELL SECTION` | Not supported |  | 42 | 0 |
+| `*SOLID SECTION` | Supported |  | 476 | — |
+| `*SPECIFIC GAS CONSTANT` | Accepted (no effect) | Only used by gas network analyses, which ccx-rs does not support. | 67 | — |
+| `*SPECIFIC HEAT` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 34 | — |
+| `*SPRING` | Not supported |  | 17 | 0 |
+| `*STATIC` | Partial | Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
+| `*STEP` | Partial | INC= and INCF= only, which have no effect in a linear step. No NLGEOM, PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
+| `*SUBMODEL` | Not supported |  | 9 | 4 |
+| `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
+| `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
+| `*SURFACE` | Partial | Element-face surfaces (TYPE=ELEMENT, faces S1-Sn). No TYPE=NODE. | 142 | — |
+| `*SURFACE BEHAVIOR` | Not supported |  | 76 | 0 |
+| `*SURFACE INTERACTION` | Not supported |  | 77 | 0 |
+| `*TEMPERATURE` | Not supported |  | 53 | 0 |
+| `*TIE` | Not supported |  | 38 | 3 |
+| `*TIME POINTS` | Not supported |  | 4 | 1 |
+| `*TRANSFORM` | Supported |  | 29 | — |
+| `*TRANSFORMF` † | Not supported |  | 0 | 0 |
+| `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
+| `*USE REFINED MESH` | Not supported |  | 1 | 1 |
+| `*USER ELEMENT` | Not supported |  | 9 | 0 |
+| `*USER MATERIAL` | Not supported |  | 20 | 7 |
+| `*USER SECTION` | Not supported |  | 6 | 0 |
+| `*VALUES AT INFINITY` | Not supported |  | 1 | 0 |
+| `*VIEWFACTOR` | Not supported |  | 2 | 0 |
+| `*VISCO` | Not supported |  | 7 | 0 |
+
+</details>
+
+### Behaviour differences from ccx 2.24
+
+| What | ccx 2.24 | ccx-rs | Why |
+| --- | --- | --- | --- |
+| Singular models | Does not detect rigid-body modes from missing boundary conditions: exits 0 with displacements of about 1e11-1e12. | Stops with "the stiffness matrix is singular" and a non-zero exit code. | Such a model has no unique solution, and the large displacements look like a result. These decks are not compared with ccx. |
+| Unknown keywords and parameters | Warns and skips a card it cannot interpret. | Stops with a hard error naming the keyword (or parameter) and its line, except for the keywords marked Accepted (no effect). | A skipped card silently changes the model. The README's keyword table lists every skipped keyword as Accepted (no effect), with the reason it cannot change a linear static result. |
+| Exact keyword matching | Matches keyword and parameter names as prefixes of the blank-stripped text: \*STATICS is read as \*STATIC, and Abaqus \*ELEMENT OUTPUT as \*ELEMENT. | Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO\*, ORTHO\*, ENGINEERING CONSTANTS\*). | Prefix matching turns typos and foreign keywords into a different card without a word. |
+| Long real fields | Reads real numbers as 20 characters and silently truncates longer fields (-9.52380952380952e-05 becomes -9.52). | Reads the full field and warns, with file and line, that ccx would truncate it. | Silent truncation can change a value by orders of magnitude. The benchmark generators write at most 20 characters, so both solvers see the same model. |
+| \*EQUATION with a repeated DOF | A DOF that appears twice in one equation (and is not cascaded) gives unbalanced reactions. | Merges the terms and gives balanced reactions. | This is a ccx 2.24 defect. Such decks are not used in ccx comparisons. |
+| \*EQUATION cycles | Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error. | The substituted coefficient is arbitrary and makes the constraint meaningless. |
+| Cylindrical \*ORIENTATION | Supports \*ORIENTATION, SYSTEM=C. | Rejects SYSTEM=C; SYSTEM=R is supported, and so is \*TRANSFORM, TYPE=C for boundary conditions and loads. | A cylindrical material system needs a material matrix per integration point, which ccx-rs does not have yet. |
+| \*BOUNDARY, FIXED limits | Accepts FIXED with AMPLITUDE= and on \*TRANSFORM-ed nodes. | Rejects both with a hard error. | On transformed nodes ccx applies the global component of the previous displacement to the local DOF. |
+| Empty sets with a section | Runs with section-less elements when an \*ELSET with no members is given a \*SOLID SECTION (test deck opt2). | Rejects the deck, as the CalculiX development source does. | Elements without a section are undefined behaviour in ccx 2.24. |
+| Input limits | Splits lines longer than 1319 characters and truncates fields longer than 132 characters. | Does neither. More than 16 fields on a data line is an error; \*INCLUDE nests up to 9 levels, as in ccx. | Splitting and truncation silently change the input. |
+| \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct solvers and solves all of them with its own sparse Cholesky. The iterative solvers and unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance. So the test decks beampic and beampis are unsupported rather than compared. |
+| Run stamps | Writes its version, local date and time, and compile time into the .frd header. | Writes VERSION "ccx-rs x.y.z", UTC date and time, and a blank COMPILETIME. | The output identifies the program that wrote it. Comparisons skip these lines. |
+
+The inventory comes from the manual (doc/CalculiX.tex) of the CalculiX development version (57a4e71), cross-checked against its keyword parser (src/calinput.f) and test decks. That version is newer than ccx 2.24, the baseline for ccx-rs's behaviour and accuracy. † marks items missing from the manual's lists: keywords found only in calinput.f or in the test decks, element types found only in the test decks, and Abaqus-style cards that ccx-rs skips. Decks using counts the CalculiX test decks that contain the keyword or element type; Blocked only by this counts those whose only Not supported keyword or element type it is. Both come from a static scan of keyword names and *ELEMENT TYPE= values, so parameter-level blockers (an unsupported parameter or option of a supported keyword) are not counted, and a deck counted as blocked only by an item may still need more work.
+
+<!-- END GENERATED: migration status -->
