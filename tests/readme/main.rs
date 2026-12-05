@@ -236,3 +236,18 @@ fn line_diff(old: &str, new: &str) -> String {
         .map(|(_, (mark, line))| format!("{mark} {line}\n"))
         .collect()
 }
+
+#[test]
+fn intro_links_to_the_software_factory() {
+    let readme = read("README.md");
+    let intro = readme.split("\n## ").next().unwrap();
+    assert!(
+        intro.contains("](AGENTS.md#software-factory)"),
+        "the README intro should link to the software factory section of AGENTS.md"
+    );
+    let agents = read("AGENTS.md");
+    assert!(
+        agents.lines().any(|line| line == "## Software factory"),
+        "AGENTS.md should have a `## Software factory` heading for the README link"
+    );
+}
