@@ -16,7 +16,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Lint and format
 
-Run these after every change. CI runs exactly these four commands.
+Run these after every change. CI runs these four commands (`.github/workflows/lint.yml`) and the tests `scripts/check.sh` runs (`.github/workflows/test.yml`).
 
 ```sh
 cargo fmt --check

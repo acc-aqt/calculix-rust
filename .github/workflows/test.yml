@@ -1,0 +1,26 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: cargo test --release
+        run: cargo test --release
+
+      - name: pytest -q bench/tests
+        run: >-
+          uv run --no-project --python 3.12 --with pytest --with numpy --with matplotlib
+          pytest -q bench/tests
