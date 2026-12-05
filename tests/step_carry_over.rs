@@ -4,7 +4,7 @@
 
 mod common;
 
-use ccx_rs::{Analysis, DeckSource, Diagnostic};
+use ccx_rs::{Analysis, Diagnostic};
 
 const E: f64 = 210000.0;
 
@@ -45,12 +45,10 @@ const SYMMETRY: &str = "\
 ";
 
 fn analyze(steps: &str) -> Analysis {
-    let deck = format!("{MODEL}{steps}");
-    ccx_rs::analyze(
-        &DeckSource::in_memory([("job.inp", deck.as_str())]),
+    common::in_memory::succeeded(common::in_memory::analyze(
         "job.inp",
-    )
-    .expect("deck runs")
+        &format!("{MODEL}{steps}"),
+    ))
 }
 
 /// The x displacement of node 7 (on the loaded face x=1) in each step.
