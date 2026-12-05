@@ -43,7 +43,7 @@ impl Evidence {
 
     fn scan_deck(&mut self, text: &str) {
         for line in text.lines() {
-            let card: String = line.split_whitespace().collect::<String>().to_uppercase();
+            let card = keyword_key(line);
             if card.starts_with('*') && !card.starts_with("**") {
                 self.add_card(&card);
             }

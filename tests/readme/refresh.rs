@@ -320,11 +320,7 @@ fn read_cards(job_dir: &Path, path: &Path, depth: usize, cards: &mut Vec<String>
         if !line.starts_with('*') || line.starts_with("**") {
             continue;
         }
-        let card: String = line
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect::<String>()
-            .to_uppercase();
+        let card = inventory::keyword_key(line);
         if card.split(',').next() == Some("*INCLUDE") {
             let included = include_path(line);
             read_cards(job_dir, &job_dir.join(included), depth + 1, cards);
