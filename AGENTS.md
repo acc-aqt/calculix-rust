@@ -26,3 +26,18 @@ uvx ruff@0.17.6 check
 ```
 
 To fix findings: `cargo fmt`, `uvx ruff@0.17.6 format`, `uvx ruff@0.17.6 check --fix`.
+
+`scripts/check.sh` runs those four plus `cargo test --release` and the bench tests. To run it on every commit: `git config core.hooksPath scripts/git-hooks`.
+
+## Software factory
+
+Labels start agents in GitHub Actions (`.github/workflows/agent-*.yml`). Each workflow runs a Sandcastle script from `.sandcastle/agent-workflows/`; Node is used only for that.
+
+| Label | On | What happens |
+| --- | --- | --- |
+| `agent:explore` | issue | Investigates the issue, then labels it `agent:implement` or `needs-a-human`. |
+| `agent:implement` | issue | Builds the ticket, opens a draft PR and adds `agent:review`. |
+| `agent:review` | PR | Reviews the diff, commits fixes, posts a verdict and marks the PR ready. A human merges. |
+| `agent:implement-spec` | spec issue | Splits the spec into `agent:queued` tickets and builds them one at a time. |
+
+While a run works, the item carries `agent:in-progress`. A failed run adds `agent:blocked` and comments how to retry: re-add the trigger label. Agents commit through `scripts/git-hooks/pre-commit`. The workflows need the secrets `CLAUDE_CODE_OAUTH_TOKEN` and `FACTORY_PAT`.

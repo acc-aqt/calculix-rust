@@ -1,0 +1,16 @@
+{
+  "name": "ccx-rs-factory",
+  "private": true,
+  "type": "module",
+  "description": "Software factory tooling only: the Sandcastle scripts the agent-* workflows run. The project itself is Rust.",
+  "scripts": {
+    "factory:typecheck": "tsc -p .sandcastle/agent-workflows --noEmit"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "^0.18.0",
+    "@types/node": "^22",
+    "tsx": "^4.23.13",
+    "typescript": "^5.9.3",
+    "zod": "^3.25.36"
+  }
+}
