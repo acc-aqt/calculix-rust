@@ -129,7 +129,7 @@ fn accepted_keywords_have_a_reason_and_only_supported_items_are_partial() {
 
 #[test]
 fn supported_items_are_used_by_a_compared_deck() {
-    let tables = render::Tables::new(&inputs().inventory, &inputs().notes);
+    let tables = &render::Tables::new(&inputs().inventory, &inputs().notes);
     let evidence = evidence::Evidence::collect();
     let unused: Vec<&str> = tables
         .rows()
@@ -147,6 +147,31 @@ fn supported_items_are_used_by_a_compared_deck() {
         "Supported items that no compared test deck uses (tests/suite/decks, tests/decks, the patch \
          tests): {unused:?}. Add a deck compared with ccx 2.24 or a known solution."
     );
+}
+
+#[test]
+fn statuses_follow_the_library_keyword_and_element_tables() {
+    let tables = &render::Tables::new(&inputs().inventory, &inputs().notes);
+    let status = |name: &str| {
+        tables
+            .rows()
+            .find(|row| row.name == name)
+            .unwrap_or_else(|| panic!("{name} is not in the tables"))
+            .status()
+    };
+    for name in ["*EXPANSION", "*CONDUCTIVITY", "*PART", "*RESTART"] {
+        assert_eq!(status(name), render::Status::AcceptedNoEffect, "{name}");
+    }
+    for name in ["*HEADING", "*INCLUDE", "*NODE"] {
+        assert_eq!(status(name), render::Status::Supported, "{name}");
+    }
+    for name in ["*FREQUENCY", "*CONTACT PAIR"] {
+        assert_eq!(status(name), render::Status::NotSupported, "{name}");
+    }
+    for label in ccx_rs::ElementType::ALL.iter().map(|t| t.label()) {
+        assert_eq!(status(label), render::Status::Supported, "{label}");
+    }
+    assert!(tables.rows().all(|row| row.name != "*"));
 }
 
 /// Splits README.md into the text before the region, the region (markers included) and the rest.
