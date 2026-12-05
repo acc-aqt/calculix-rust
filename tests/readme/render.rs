@@ -224,7 +224,7 @@ pub fn region(inputs: &Inputs) -> String {
     let tables = &inputs.tables;
     let columns = columns(inputs);
     let mut out = String::from("## Migration status\n\n");
-    out += &headline(inputs, tables);
+    out += &headline(&inputs.classification, tables);
     out += "### Analysis procedures\n\n";
     out += &table(&tables.procedures, &columns);
     out += &details("Element types", &tables.elements, &columns);
@@ -234,16 +234,19 @@ pub fn region(inputs: &Inputs) -> String {
     crate::wrap_region(&out)
 }
 
-fn headline(inputs: &Inputs, tables: &Tables) -> String {
-    let total = inputs.classification.decks.len();
-    let in_scope = inputs.classification.in_scope;
+fn headline(classification: &Classification, tables: &Tables) -> String {
+    let total = classification.decks.len();
+    let in_scope = classification.in_scope;
     let accepted = count(&tables.keywords, Status::AcceptedNoEffect);
-    let partial = count(&tables.keywords, Status::Partial);
+    let partial = tables
+        .rows()
+        .filter(|row| row.status() == Status::Partial)
+        .count();
     format!(
         "**{in_scope} of {total} CalculiX test decks** ({:.1}%) are in scope: ccx-rs runs them and \
          their output is compared with ccx 2.24.\n\n\
          Supported: {} of {} analysis procedures, {} of {} element types and {} of {} keywords \
-         ({partial} of them partially; {accepted} more keywords are accepted but have no \
+         ({partial} of these items partially; {accepted} more keywords are accepted but have no \
          effect).\n\n",
         100.0 * in_scope as f64 / total as f64,
         supported(&tables.procedures),
@@ -295,4 +298,46 @@ fn footnote(inputs: &Inputs) -> String {
         inputs.inventory.ccx_version,
         decks::FOOTNOTE
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(kind: Kind, name: &str, partial: bool) -> Row {
+        Row {
+            kind,
+            name: name.to_string(),
+            source: None,
+            partial,
+        }
+    }
+
+    #[test]
+    fn headline_counts_partial_items_of_every_table() {
+        let tables = Tables {
+            procedures: vec![row(Kind::Procedure, "*STATIC", true)],
+            elements: vec![
+                row(Kind::Element, "C3D8", true),
+                row(Kind::Element, "S8R", false),
+            ],
+            keywords: vec![
+                row(Kind::Keyword, "*STATIC", true),
+                row(Kind::Keyword, "*NODE", false),
+                row(Kind::Keyword, "*PART", false),
+            ],
+        };
+        let classification = Classification {
+            decks: vec!["a".to_string(), "b".to_string()],
+            in_scope: 1,
+        };
+        let text = headline(&classification, &tables);
+        assert!(
+            text.contains(
+                "Supported: 1 of 1 analysis procedures, 1 of 2 element types and 2 of 3 keywords \
+                 (3 of these items partially; 1 more keywords are accepted but have no effect)."
+            ),
+            "{text}"
+        );
+    }
 }

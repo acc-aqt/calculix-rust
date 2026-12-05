@@ -38,7 +38,7 @@ parameter or element type is a hard error that names the card and its line.
 
 **30 of 643 CalculiX test decks** (4.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (16 of them partially; 19 more keywords are accepted but have no effect).
+Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
