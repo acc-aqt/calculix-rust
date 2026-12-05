@@ -1,13 +1,13 @@
 //! Wedge patch tests (displacement patch test): a distorted mesh of the unit cube, each of
 //! its 2x2x2 hexahedral cells split into two wedges, with the exact linear field
 //! u = eps * x prescribed on every boundary node. Interior displacements and the stress and
-//! strain at every integration point must be exact. Strain, coordinates and material are
-//! chosen so the exact values are short decimals that the 7-digit .dat prints exactly.
+//! strain at every integration point must be exact.
 
 mod common;
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+
+use common::patch::{PatchMesh, assert_patch_is_exact};
 
 /// Tensor strain (symmetric).
 const EPS: [[f64; 3]; 3] = [
@@ -15,7 +15,6 @@ const EPS: [[f64; 3]; 3] = [
     [2e-4, -5e-4, 1e-4],
     [-3e-4, 1e-4, 8e-4],
 ];
-const E: f64 = 1000.0;
 const NU: f64 = 0.25;
 
 type Corner = (usize, usize, usize);
@@ -112,104 +111,28 @@ fn wedge_mesh(quadratic: bool) -> Mesh {
     mesh
 }
 
-fn exact_displacement(x: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| (0..3).map(|j| EPS[i][j] * x[j]).sum())
-}
-
-fn patch_deck(kind: &str, mesh: &Mesh) -> String {
-    let mut deck = String::from("*NODE,NSET=NALL\n");
-    for (id, [x, y, z]) in &mesh.nodes {
-        writeln!(deck, "{id},{x},{y},{z}").unwrap();
-    }
-    writeln!(deck, "*ELEMENT,TYPE={kind},ELSET=EALL").unwrap();
-    for (index, nodes) in mesh.elements.iter().enumerate() {
-        let ids: Vec<String> = nodes.iter().map(ToString::to_string).collect();
-        let (first, rest) = ids.split_at(ids.len().min(15));
-        write!(deck, "{},{}", index + 1, first.join(",")).unwrap();
-        if rest.is_empty() {
-            deck.push('\n');
-        } else {
-            writeln!(deck, ",\n{}", rest.join(",")).unwrap();
-        }
-    }
-    deck.push_str("*BOUNDARY\n");
-    for id in &mesh.boundary {
-        let u = exact_displacement(mesh.nodes[id]);
-        for (dof, value) in u.iter().enumerate() {
-            writeln!(deck, "{id},{},{},{value}", dof + 1, dof + 1).unwrap();
-        }
-    }
-    write!(
-        deck,
-        "*MATERIAL,NAME=M\n*ELASTIC\n{E},{NU}\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n\
-         *STEP\n*STATIC\n*NODE PRINT,NSET=NALL\nU\n*EL PRINT,ELSET=EALL\nS,E\n*END STEP\n"
-    )
-    .unwrap();
-    deck
-}
-
-fn assert_close(what: &str, got: &[f64], want: &[f64], scale: f64) {
-    for (g, w) in got.iter().zip(want) {
-        assert!(
-            (g - w).abs() <= 1e-10 * scale,
-            "{what}: {got:?} vs exact {want:?}"
-        );
-    }
-}
-
-fn assert_patch_is_exact(kind: &str, quadratic: bool, points_per_element: usize) {
+fn assert_wedge_patch(element_type: &str, quadratic: bool, points_per_element: usize) {
     let mesh = wedge_mesh(quadratic);
-    let run = common::run_deck("patch", &patch_deck(kind, &mesh));
-    assert!(run.succeeded(), "ccx-rs failed:\n{}", run.stderr);
-    let dat = run.dat();
-
-    let displacements = dat.block(0, "displacements (vx,vy,vz)", "NALL");
-    assert_eq!(displacements.rows.len(), mesh.nodes.len());
-    assert!(mesh.boundary.len() < mesh.nodes.len(), "no free nodes");
-    for row in &displacements.rows {
-        let id = row.ids[0] as usize;
-        let exact = exact_displacement(mesh.nodes[&id]);
-        assert_close(&format!("U at node {id}"), &row.values, &exact, 1e-3);
-    }
-
-    let tensor = |t: [[f64; 3]; 3]| [t[0][0], t[1][1], t[2][2], t[0][1], t[0][2], t[1][2]];
-    let lambda = E * NU / ((1.0 + NU) * (1.0 - 2.0 * NU));
-    let mu = E / (2.0 * (1.0 + NU));
-    let trace = EPS[0][0] + EPS[1][1] + EPS[2][2];
-    let stress: [[f64; 3]; 3] = std::array::from_fn(|i| {
-        std::array::from_fn(|j| 2.0 * mu * EPS[i][j] + if i == j { lambda * trace } else { 0.0 })
-    });
-    for (kind_label, exact, scale) in [
-        (
-            "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
-            tensor(stress),
-            1.0,
-        ),
-        (
-            "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
-            tensor(EPS),
-            1e-3,
-        ),
-    ] {
-        let block = dat.block(0, kind_label, "EALL");
-        assert_eq!(
-            block.rows.len(),
-            mesh.elements.len() * points_per_element,
-            "{kind_label}"
-        );
-        for row in &block.rows {
-            let what = format!("{kind_label}, element {} point {}", row.ids[0], row.ids[1]);
-            assert_close(&what, &row.values, &exact, scale);
-        }
-    }
+    let patch = PatchMesh {
+        nodes: mesh.nodes,
+        elements: mesh.elements,
+    };
+    assert_patch_is_exact(
+        element_type,
+        &patch,
+        &mesh.boundary,
+        EPS,
+        NU,
+        points_per_element,
+    );
 }
 
 #[test]
 fn distorted_c3d6_patch_reproduces_a_general_linear_field_exactly() {
-    assert_patch_is_exact("C3D6", false, 2);
+    assert_wedge_patch("C3D6", false, 2);
 }
 
 #[test]
 fn distorted_c3d15_patch_reproduces_a_general_linear_field_exactly() {
-    assert_patch_is_exact("C3D15", true, 9);
+    assert_wedge_patch("C3D15", true, 9);
 }

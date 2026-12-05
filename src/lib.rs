@@ -19,10 +19,12 @@ mod ordering;
 mod solver;
 mod timing;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+pub use analysis::{IntegrationPointResult, SolvedStep, StepResult};
+use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
-pub use input::{Handling, KEYWORDS, Keyword};
+pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
 pub use model::ElementType;
 use solver::FaerCholesky;
 use timing::{PhaseTimes, timed};
@@ -42,7 +44,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut times = PhaseTimes::default();
     let job = &options.job;
     let input_path = format!("{job}.inp");
-    let mut deck = timed(&mut times.parse, || input::read_deck(&input_path))?;
+    let mut diagnostics = Vec::new();
+    let deck = timed(&mut times.parse, || {
+        input::read_deck(&DeckSource::file_system(), &input_path, &mut diagnostics)
+    });
+    print_diagnostics(&diagnostics);
+    let deck = deck?;
     if options.check_only {
         println!(" {input_path}: all keywords, parameters and element types are supported");
         return Ok(());
@@ -52,20 +59,25 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut frd = timed(&mut times.write, || {
         frd::FrdWriter::new(&deck.model, &deck.heading)
     });
-    let mut total_time = 0.0;
-    let mut fixed = analysis::FixedDisplacements::default();
-    for (index, step) in deck.steps.iter_mut().enumerate() {
-        println!(" STEP {:>12}\n\n Static analysis was selected\n", index + 1);
-        fixed.apply(step);
-        let step = &*step;
-        let result = analysis::solve_static_step(&deck.model, step, &solver, &mut times)?;
-        fixed.finish_step(&result.displacements);
-        total_time += step.time_period;
-        timed(&mut times.write, || {
-            dat::write_step(&mut dat, &deck.model, index + 1, total_time, step, &result);
-            frd.write_step(&deck.model, index + 1, total_time, step, &result);
-        });
-    }
+    let mut step_writing = Duration::ZERO;
+    analysis::run_steps(&deck, &solver, &mut times, |event| {
+        match event {
+            StepEvent::Started(number) => {
+                println!(" STEP {number:>12}\n\n Static analysis was selected\n");
+            }
+            StepEvent::Finished(StepOutcome { step, solved }) => timed(&mut step_writing, || {
+                let SolvedStep {
+                    number,
+                    total_time,
+                    result,
+                } = solved;
+                dat::write_step(&mut dat, &deck.model, number, total_time, step, &result);
+                frd.write_step(&deck.model, number, total_time, step, &result);
+            }),
+        }
+        Ok(())
+    })?;
+    times.write += step_writing;
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
         write_file(&format!("{job}.frd"), &frd.finish())
@@ -75,6 +87,40 @@ pub fn run(args: Vec<String>) -> Result<()> {
         eprint!("\n{}", times.report(threads, start.elapsed()));
     }
     Ok(())
+}
+
+/// The result of [`analyze`]: what the binary would report, as data.
+#[derive(Debug)]
+pub struct Analysis {
+    /// The reader's `*INFO` and `*WARNING` messages, in the order they arose.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The solved steps, in deck order.
+    pub steps: Vec<SolvedStep>,
+}
+
+/// Reads the deck `main` (and its `*INCLUDE` files) from `source` and solves every step,
+/// without writing files or printing anything. Fails with the error the binary would report.
+pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
+    let mut diagnostics = Vec::new();
+    let deck = input::read_deck(source, main, &mut diagnostics)?;
+    let solver = FaerCholesky::new(solver_threads());
+    let mut steps = Vec::new();
+    analysis::run_steps(&deck, &solver, &mut PhaseTimes::default(), |event| {
+        if let StepEvent::Finished(outcome) = event {
+            steps.push(outcome.solved);
+        }
+        Ok(())
+    })?;
+    Ok(Analysis { diagnostics, steps })
+}
+
+fn print_diagnostics(diagnostics: &[Diagnostic]) {
+    for diagnostic in diagnostics {
+        match diagnostic {
+            Diagnostic::Info(message) => println!("{message}"),
+            Diagnostic::Warning(message) => eprintln!("{message}"),
+        }
+    }
 }
 
 fn write_file(path: &str, contents: &str) -> Result<()> {

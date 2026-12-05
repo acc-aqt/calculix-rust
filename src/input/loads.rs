@@ -1,5 +1,5 @@
-//! The load/BC database that carries over from step to step, with ccx's OP=NEW/MOD rules
-//! and static amplitude scaling (boundarys.f, cloads.f, dloads.f, tempload.f, CalculiX.c).
+//! The load/BC tables of the step history, with ccx's repeat rules and static amplitude
+//! scaling (boundarys.f, cloads.f, dloads.f, tempload.f, CalculiX.c).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -56,7 +56,6 @@ struct Entry {
 pub struct LoadTable<K> {
     entries: BTreeMap<K, Entry>,
     repeat: Repeat,
-    card_seen_in_step: bool,
 }
 
 impl<K: Ord + Copy> LoadTable<K> {
@@ -64,21 +63,13 @@ impl<K: Ord + Copy> LoadTable<K> {
         LoadTable {
             entries: BTreeMap::new(),
             repeat,
-            card_seen_in_step: false,
         }
     }
 
     pub fn begin_step(&mut self) {
-        self.card_seen_in_step = false;
         for entry in self.entries.values_mut() {
             entry.defined_in_step = false;
         }
-    }
-
-    /// Registers a card of this kind; true if it is the first one of the current step,
-    /// the only card on which ccx honours `OP=NEW`.
-    pub fn register_card(&mut self) -> bool {
-        !std::mem::replace(&mut self.card_seen_in_step, true)
     }
 
     /// `OP=NEW`. ccx removes SPCs but only zeroes loads; a zeroed load behaves exactly like

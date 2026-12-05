@@ -168,9 +168,6 @@ pub struct Model {
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
-    /// `*EQUATION` constraints in input order; terms on transformed nodes are already
-    /// expanded into global directions.
-    pub equations: Vec<Equation>,
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,
@@ -295,14 +292,15 @@ pub struct FileRequests {
     pub stress_error: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
     pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
-    /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements`, value to be filled in):
-    /// held at the displacement at the end of the given step (1-based; 0: zero).
+    /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements` with value 0, resolved
+    /// during analysis): held at the displacement at the end of the given step (1-based;
+    /// 0: zero).
     pub fixed_displacements: BTreeMap<(NodeId, Dof), usize>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
@@ -312,12 +310,4 @@ pub struct Step {
     pub gravity: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
     pub files: FileRequests,
-}
-
-#[derive(Debug)]
-pub struct Deck {
-    pub model: Model,
-    pub steps: Vec<Step>,
-    /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
-    pub heading: Vec<String>,
 }

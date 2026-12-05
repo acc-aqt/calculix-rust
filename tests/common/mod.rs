@@ -2,10 +2,20 @@
 
 pub mod dat;
 pub mod frd;
+pub mod in_memory;
+pub mod patch;
 
 /// The spec's accuracy gate: a block passes if `max|a-b| <= gate_tolerance(max|b|)`.
 pub fn gate_tolerance(scale: f64) -> f64 {
     1e-6 * scale + 1e-12
+}
+
+/// ccx's `*INFO` notice for OP=NEW on a card that is not the first of its kind in a step.
+pub fn op_new_notice(keyword: &str) -> String {
+    format!(
+        " *INFO reading {keyword}: OP=NEW only makes sense\n       on the first {keyword} card \
+         within a step.\n       No further action is taken.\n"
+    )
 }
 
 use std::path::{Path, PathBuf};

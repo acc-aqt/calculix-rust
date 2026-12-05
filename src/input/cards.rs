@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use super::{DeckSource, Diagnostic, DiagnosticLog};
 use crate::error::{Error, Result};
 
 /// ccx allows 9 nested levels of `*INCLUDE`.
@@ -43,6 +44,8 @@ pub struct DataLine {
     pub file: Rc<str>,
     pub line: usize,
     pub fields: Vec<String>,
+    /// Where reading a field reports its warnings.
+    diagnostics: DiagnosticLog,
 }
 
 /// A non-empty, non-comment physical line of the deck or of an included file.
@@ -60,18 +63,30 @@ impl SourceLine {
     }
 }
 
-/// Reads `path` (relative to the working directory, like every include) into cards.
-pub fn read_cards(path: &str) -> Result<Vec<Card>> {
-    let text = std::fs::read_to_string(path)
+/// Reads the deck `path` and every `*INCLUDE` from `source` into cards. Warnings from
+/// reading the cards' fields later go to `diagnostics`.
+pub fn read_cards(
+    source: &DeckSource,
+    path: &str,
+    diagnostics: &DiagnosticLog,
+) -> Result<Vec<Card>> {
+    let text = source
+        .read(path)
         .map_err(|e| Error::Io(format!("cannot open input file {path}: {e}")))?;
     let mut lines = Vec::new();
-    read_lines(path, &text, 0, &mut lines)?;
-    split_cards(lines)
+    read_lines(source, path, &text, 0, &mut lines)?;
+    split_cards(lines, diagnostics)
 }
 
 /// Collects the lines of one file, splicing `*INCLUDE` files in place: the include line does
 /// not end the current card, so an included file may hold data lines only.
-fn read_lines(path: &str, text: &str, depth: usize, out: &mut Vec<SourceLine>) -> Result<()> {
+fn read_lines(
+    source: &DeckSource,
+    path: &str,
+    text: &str,
+    depth: usize,
+    out: &mut Vec<SourceLine>,
+) -> Result<()> {
     let file: Rc<str> = Rc::from(path);
     for (index, raw) in text.lines().enumerate() {
         let stripped: String = raw
@@ -98,9 +113,10 @@ fn read_lines(path: &str, text: &str, depth: usize, out: &mut Vec<SourceLine>) -
             )));
         }
         let name = include_file_name(&line)?;
-        let included = std::fs::read_to_string(&name)
+        let included = source
+            .read(&name)
             .map_err(|e| line.error(format!("cannot open include file {name}: {e}")))?;
-        read_lines(&name, &included, depth + 1, out)?;
+        read_lines(source, &name, &included, depth + 1, out)?;
     }
     Ok(())
 }
@@ -112,7 +128,7 @@ fn include_file_name(line: &SourceLine) -> Result<String> {
     Ok(name.trim_matches('"').to_string())
 }
 
-fn split_cards(lines: Vec<SourceLine>) -> Result<Vec<Card>> {
+fn split_cards(lines: Vec<SourceLine>, diagnostics: &DiagnosticLog) -> Result<Vec<Card>> {
     let mut cards: Vec<Card> = Vec::new();
     for line in lines {
         if is_keyword_line(&line.stripped) {
@@ -135,6 +151,7 @@ fn split_cards(lines: Vec<SourceLine>) -> Result<Vec<Card>> {
             file: line.file,
             line: line.line,
             fields,
+            diagnostics: diagnostics.clone(),
         });
     }
     Ok(cards)
@@ -273,15 +290,15 @@ impl DataLine {
         let value = parse_fortran_real(text)
             .ok_or_else(|| self.error(format!("field {} is not a number: {text}", index + 1)))?;
         if text.len() > REAL_FIELD_WIDTH {
-            eprintln!(
+            self.diagnostics.push(Diagnostic::Warning(format!(
                 "*WARNING reading input, line {} of {}: field {} ({text}) has more than \
-                 {REAL_FIELD_WIDTH} characters; ccx-rs reads it in full, ccx 2.24 would \
-                 truncate it to {}",
+                     {REAL_FIELD_WIDTH} characters; ccx-rs reads it in full, ccx 2.24 would \
+                     truncate it to {}",
                 self.line,
                 self.file,
                 index + 1,
                 &text[..REAL_FIELD_WIDTH]
-            );
+            )));
         }
         Ok(value)
     }
