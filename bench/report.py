@@ -473,23 +473,13 @@ def accuracy_section(rows, summary, plots):
     return out
 
 
-def agreement_section(rows, summary, suite, plots):
+def agreement_section(rows, summary, suite, plots, notes):
     out = ["## Agreement between ccx-rs and ccx 2.24", "",
            "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12, with "
            "identical block structure. Gate ratio = worst max|a-b| / allowed difference over all "
-           "blocks of a run: <= 1 passes, 0 = identical. Two decisions refine the spec gate "
-           "(both maintainer-approved during v1):", "",
-           "- **.frd last printed digit**: the .frd prints values as %12.5E, i.e. 6 significant "
-           "digits, so two results that agree to 1e-9 can still print one unit apart in the last "
-           "digit, and a pure 1e-6 relative gate is unattainable there. The .frd gate therefore "
-           "adds one unit in the last printed digit of the larger value to the allowed "
-           "difference. The .dat (7 digits, %13.6E) uses the plain gate.",
-           "- **TOTALS against the set's RF scale**: a *NODE PRINT TOTALS=YES row sums the "
-           "reaction forces of a set. Over a set that mixes free and supported nodes the total "
-           "cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The "
-           "total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same "
-           "set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps "
-           "the plain gate.", ""]
+           "blocks of a run: <= 1 passes, 0 = identical. These decisions refine the spec gate "
+           "(maintainer-approved during v1):", ""]
+    out += entry_lines(notes["tolerance_decisions"]) + [""]
     by_benchmark = {}
     for s in summary:
         by_benchmark.setdefault(s["benchmark"], []).append(s)
@@ -729,6 +719,10 @@ def markdown(text):
     return text.replace("*", "\\*").replace("|", "\\|")
 
 
+def entry_lines(entries):
+    return [f"- **{markdown(e['title'])}**: {markdown(e['text'])}" for e in entries]
+
+
 def differences_section(notes):
     out = ["## CalculiX development source vs ccx 2.24", "",
            "ccx-rs follows the development source for formulations and is judged against ccx "
@@ -788,7 +782,7 @@ def build_report(results, suite_dir, report, environment, notes):
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
     lines += environment_section(environment, perf) + [""]
     lines += accuracy_section(rows, summary, plots) + [""]
-    lines += agreement_section(rows, summary, suite, plots) + [""]
+    lines += agreement_section(rows, summary, suite, plots, notes) + [""]
     lines += coverage_section(classification, suite) + [""]
     lines += performance + [""]
     lines += soft_goal + [""]

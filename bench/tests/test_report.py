@@ -118,12 +118,12 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0):
     return results, suite
 
 
-def generate(tmp_path, **kwargs):
+def generate(tmp_path, fixture_notes=True, **kwargs):
     results, suite = make_results(tmp_path, **kwargs)
     report = tmp_path / "REPORT.md"
+    notes = ["--notes", str(tmp_path / "notes.toml")] if fixture_notes else []
     subprocess.run([sys.executable, str(BENCH / "report.py"), "--results", str(results),
-                    "--suite-dir", str(suite), "--report", str(report),
-                    "--notes", str(tmp_path / "notes.toml")],
+                    "--suite-dir", str(suite), "--report", str(report), *notes],
                    check=True, capture_output=True, text=True)
     return report.read_text(), report.parent
 
@@ -206,8 +206,16 @@ def test_deliberate_differences_are_the_report_tagged_entries_of_the_notes_file(
     assert "README-only difference" not in text
 
 
-def test_report_documents_gate_decisions_dev_differences_and_perf_scope(tmp_path):
+def test_tolerance_decisions_come_from_the_notes_file(tmp_path):
     text, _ = generate(tmp_path)
+    agreement = section(text, "Agreement between ccx-rs and ccx 2.24")
+    assert ("- **Fixture gate rule**: Adds one fixture unit to the allowed difference."
+            in agreement)
+    assert "last printed digit" not in text
+
+
+def test_report_documents_gate_decisions_dev_differences_and_perf_scope(tmp_path):
+    text, _ = generate(tmp_path, fixture_notes=False)  # docs/ccx-notes.toml
     agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]
     assert "last printed digit" in agreement and "6 significant digits" in agreement
     assert "TOTALS" in agreement and "RF" in agreement
