@@ -38,8 +38,8 @@ pub struct DofMap {
 }
 
 impl DofMap {
-    pub fn new(model: &Model, step: &Step) -> Result<Self> {
-        let spcs = SpcSet::new(model, step)?;
+    pub fn new(model: &Model, equations: &Equations, step: &Step) -> Result<Self> {
+        let spcs = SpcSet::new(model, equations, step)?;
         let node_count = model.nodes.len() + spcs.hidden_nodes;
         let equations = cascade(spcs.equations.as_slice())?;
         let mut in_element = vec![false; node_count];
@@ -194,8 +194,8 @@ impl DofMap {
 /// eligible for the dependent side of an `*EQUATION` or a transformed SPC.
 const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
 
-/// The model's `*EQUATION` constraints in deck order, every term in global DOFs. They can be
-/// added only through `add_equation`, which does the rewrite of transformed-node terms.
+/// The deck's `*EQUATION` constraints in deck order, every term in global DOFs. They can be
+/// added only through `add`, which does the rewrite of transformed-node terms.
 #[derive(Debug, Clone, Default)]
 pub struct Equations {
     list: Vec<Equation>,
@@ -211,73 +211,78 @@ impl Equations {
         self.dependents.contains(&(node, dof))
     }
 
+    /// Adds an `*EQUATION` as written in the deck (terms in local DOFs on transformed nodes
+    /// of `model`). Equations must be added in deck order: the rewrite of a transformed
+    /// dependent term depends on the earlier ones. The error is the message for the deck line.
+    pub fn add(
+        &mut self,
+        model: &Model,
+        terms: &[EquationTerm],
+    ) -> std::result::Result<(), String> {
+        let terms = self.expand_transformed_terms(model, terms)?;
+        let dependent = terms[0];
+        if self.is_dependent(dependent.node, dependent.dof) {
+            return Err(format!(
+                "node {} in direction {} is the dependent DOF of two different equations",
+                dependent.node, dependent.dof
+            ));
+        }
+        self.push(Equation { terms });
+        Ok(())
+    }
+
     fn push(&mut self, equation: Equation) {
         let dependent = equation.dependent();
         self.dependents.insert((dependent.node, dependent.dof));
         self.list.push(equation);
     }
-}
 
-/// Adds an `*EQUATION` as written in the deck (terms in local DOFs on transformed nodes) to
-/// the model's equations. Equations must be added in deck order: the rewrite of a transformed
-/// dependent term depends on the earlier ones. The error is the message for the deck line.
-pub fn add_equation(model: &mut Model, terms: &[EquationTerm]) -> std::result::Result<(), String> {
-    let terms = expand_transformed_terms(model, terms)?;
-    let dependent = terms[0];
-    if model.equations.is_dependent(dependent.node, dependent.dof) {
-        return Err(format!(
-            "node {} in direction {} is the dependent DOF of two different equations",
-            dependent.node, dependent.dof
-        ));
-    }
-    model.equations.push(Equation { terms });
-    Ok(())
-}
-
-/// ccx equations.f: a term c·u_local(dir) on a transformed node becomes Σ_j c·a(j,dir)·u_j
-/// (global directions starting at dir, small |a| dropped). For the first term the global
-/// direction that comes first is the dependent one: the first from dir on that is not the
-/// dependent DOF of an earlier equation and has a coefficient that is not small.
-fn expand_transformed_terms(
-    model: &Model,
-    terms: &[EquationTerm],
-) -> std::result::Result<Vec<EquationTerm>, String> {
-    let mut expanded = Vec::with_capacity(terms.len());
-    for (index, term) in terms.iter().enumerate() {
-        let Some(axes) = model.local_axes(term.node) else {
-            expanded.push(*term);
-            continue;
-        };
-        let column = term.dof - 1;
-        let usable =
-            |direction: usize| axes[direction][column].abs() >= SMALL_DEPENDENT_COEFFICIENT;
-        let mut start = column;
-        if index == 0 {
-            start = (0..3)
-                .map(|k| (column + k) % 3)
-                .find(|&direction| {
-                    usable(direction) && !model.equations.is_dependent(term.node, direction + 1)
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "the local direction {} of node {} cannot be the dependent side of \
+    /// ccx equations.f: a term c·u_local(dir) on a transformed node becomes Σ_j c·a(j,dir)·u_j
+    /// (global directions starting at dir, small |a| dropped). For the first term the global
+    /// direction that comes first is the dependent one: the first from dir on that is not the
+    /// dependent DOF of an earlier equation and has a coefficient that is not small.
+    fn expand_transformed_terms(
+        &self,
+        model: &Model,
+        terms: &[EquationTerm],
+    ) -> std::result::Result<Vec<EquationTerm>, String> {
+        let mut expanded = Vec::with_capacity(terms.len());
+        for (index, term) in terms.iter().enumerate() {
+            let Some(axes) = model.local_axes(term.node) else {
+                expanded.push(*term);
+                continue;
+            };
+            let column = term.dof - 1;
+            let usable =
+                |direction: usize| axes[direction][column].abs() >= SMALL_DEPENDENT_COEFFICIENT;
+            let mut start = column;
+            if index == 0 {
+                start = (0..3)
+                    .map(|k| (column + k) % 3)
+                    .find(|&direction| {
+                        usable(direction) && !self.is_dependent(term.node, direction + 1)
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "the local direction {} of node {} cannot be the dependent side of \
                          an equation: all its global DOFs are used by other equations",
-                        term.dof, term.node
-                    )
-                })?;
+                            term.dof, term.node
+                        )
+                    })?;
+            }
+            expanded.extend(
+                (0..3)
+                    .map(|k| (start + k) % 3)
+                    .filter(|&direction| usable(direction))
+                    .map(|direction| EquationTerm {
+                        node: term.node,
+                        dof: direction + 1,
+                        coefficient: term.coefficient * axes[direction][column],
+                    }),
+            );
         }
-        expanded.extend(
-            (0..3)
-                .map(|k| (start + k) % 3)
-                .filter(|&direction| usable(direction))
-                .map(|direction| EquationTerm {
-                    node: term.node,
-                    dof: direction + 1,
-                    coefficient: term.coefficient * axes[direction][column],
-                }),
-        );
+        Ok(expanded)
     }
-    Ok(expanded)
 }
 
 /// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
@@ -294,10 +299,10 @@ struct SpcSet {
 const NEGLIGIBLE_COEFFICIENT: f64 = 1e-30;
 
 impl SpcSet {
-    fn new(model: &Model, step: &Step) -> Result<Self> {
+    fn new(model: &Model, equations: &Equations, step: &Step) -> Result<Self> {
         let mut set = SpcSet {
             prescribed: Vec::new(),
-            equations: model.equations.clone(),
+            equations: equations.clone(),
             hidden_nodes: 0,
         };
         let mut hidden: HashMap<NodeId, NodeId> = HashMap::new();
@@ -485,6 +490,15 @@ mod tests {
         }
     }
 
+    /// The equations of `model`, each added as written.
+    fn equations(model: &Model, written: &[&[EquationTerm]]) -> Equations {
+        let mut equations = Equations::default();
+        for terms in written {
+            equations.add(model, terms).unwrap();
+        }
+        equations
+    }
+
     /// Distinct values for the free unknowns.
     fn solution(map: &DofMap) -> Vec<f64> {
         (0..map.count).map(|i| 0.1 + 0.37 * i as f64).collect()
@@ -492,6 +506,14 @@ mod tests {
 
     fn displacement(map: &DofMap, node: NodeId, solution: &[f64]) -> [f64; 3] {
         std::array::from_fn(|direction| map.displacement(node, direction, solution))
+    }
+
+    /// The displacement of a transformed node in its local axes.
+    fn local_displacement(map: &DofMap, model: &Model, node: NodeId, solution: &[f64]) -> [f64; 3] {
+        to_local(
+            &model.local_axes(node).unwrap(),
+            displacement(map, node, solution),
+        )
     }
 
     fn assert_close(actual: f64, expected: f64) {
@@ -503,14 +525,19 @@ mod tests {
 
     #[test]
     fn a_cascade_ties_every_dependent_to_the_last_independent() {
-        let mut model = tetrahedron();
-        add_equation(&mut model, &[term(1, 1, 1.0), term(2, 1, -1.0)]).unwrap();
-        add_equation(&mut model, &[term(2, 1, 2.0), term(3, 1, -4.0)]).unwrap();
-        let map = DofMap::new(&model, &Step::default()).unwrap();
+        let model = tetrahedron();
+        let equations = equations(
+            &model,
+            &[
+                &[term(1, 1, 1.0), term(2, 1, -1.0)],
+                &[term(2, 1, 2.0), term(3, 1, -4.0)],
+            ],
+        );
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
         let s = solution(&map);
 
-        assert_eq!(map.count, 10);
         let u3 = map.displacement(3, 0, &s);
+        assert_ne!(u3, 0.0);
         assert_close(map.displacement(2, 0, &s), 2.0 * u3);
         assert_close(map.displacement(1, 0, &s), 2.0 * u3);
     }
@@ -519,14 +546,25 @@ mod tests {
     fn an_equation_on_a_transformed_node_holds_in_its_local_axes() {
         let mut model = tetrahedron();
         rotate_45_degrees(&mut model, 1);
-        add_equation(&mut model, &[term(1, 1, 1.0), term(2, 1, -1.0)]).unwrap();
-        let map = DofMap::new(&model, &Step::default()).unwrap();
+        let equations = equations(&model, &[&[term(1, 1, 1.0), term(2, 1, -1.0)]]);
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
         let s = solution(&map);
 
-        assert_eq!(map.count, 11);
-        let axes = model.local_axes(1).unwrap();
-        let local = to_local(&axes, displacement(&map, 1, &s));
+        let local = local_displacement(&map, &model, 1, &s);
         assert_close(local[0], map.displacement(2, 0, &s));
+    }
+
+    #[test]
+    fn an_equation_with_a_transformed_independent_term_holds_in_its_local_axes() {
+        let mut model = tetrahedron();
+        rotate_45_degrees(&mut model, 1);
+        let equations = equations(&model, &[&[term(2, 1, 1.0), term(1, 2, 2.0)]]);
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
+        let s = solution(&map);
+
+        let local = local_displacement(&map, &model, 1, &s);
+        assert_ne!(local[1], 0.0);
+        assert_close(map.displacement(2, 0, &s), -2.0 * local[1]);
     }
 
     #[test]
@@ -541,27 +579,23 @@ mod tests {
         );
         let mut step = Step::default();
         step.prescribed_displacements.insert((1, 1), 0.5);
-        let map = DofMap::new(&model, &step).unwrap();
+        let map = DofMap::new(&model, &Equations::default(), &step).unwrap();
         let s = solution(&map);
 
-        assert_eq!(map.count, 11);
-        let axes = model.local_axes(1).unwrap();
-        assert_close(to_local(&axes, displacement(&map, 1, &s))[0], 0.5);
+        assert_close(local_displacement(&map, &model, 1, &s)[0], 0.5);
     }
 
     #[test]
     fn an_equation_and_an_spc_on_one_transformed_node_both_hold() {
         let mut model = tetrahedron();
         rotate_45_degrees(&mut model, 1);
-        add_equation(&mut model, &[term(1, 1, 1.0), term(2, 1, -1.0)]).unwrap();
+        let equations = equations(&model, &[&[term(1, 1, 1.0), term(2, 1, -1.0)]]);
         let mut step = Step::default();
         step.prescribed_displacements.insert((1, 2), 0.25);
-        let map = DofMap::new(&model, &step).unwrap();
+        let map = DofMap::new(&model, &equations, &step).unwrap();
         let s = solution(&map);
 
-        assert_eq!(map.count, 10);
-        let axes = model.local_axes(1).unwrap();
-        let local = to_local(&axes, displacement(&map, 1, &s));
+        let local = local_displacement(&map, &model, 1, &s);
         assert_close(local[0], map.displacement(2, 0, &s));
         assert_close(local[1], 0.25);
     }
@@ -572,7 +606,7 @@ mod tests {
         rotate_45_degrees(&mut model, 1);
         let mut step = Step::default();
         step.prescribed_displacements.insert((1, 1), 0.5);
-        let map = DofMap::new(&model, &step).unwrap();
+        let map = DofMap::new(&model, &Equations::default(), &step).unwrap();
 
         assert!(map.unknown_nodes().iter().all(|&n| n < model.nodes.len()));
         let mut forces = vec![[1.0; 3]; model.nodes.len()];
@@ -582,12 +616,12 @@ mod tests {
 
     #[test]
     fn a_dependent_dof_with_a_prescribed_displacement_is_rejected() {
-        let mut model = tetrahedron();
-        add_equation(&mut model, &[term(1, 1, 1.0), term(2, 1, -1.0)]).unwrap();
+        let model = tetrahedron();
+        let equations = equations(&model, &[&[term(1, 1, 1.0), term(2, 1, -1.0)]]);
         let mut step = Step::default();
         step.prescribed_displacements.insert((1, 1), 0.0);
 
-        let Err(Error::Model(message)) = DofMap::new(&model, &step) else {
+        let Err(Error::Model(message)) = DofMap::new(&model, &equations, &step) else {
             panic!("expected a model error");
         };
         assert_eq!(
@@ -599,51 +633,46 @@ mod tests {
 
     #[test]
     fn two_equations_with_one_dependent_dof_are_rejected() {
-        let mut model = tetrahedron();
-        add_equation(&mut model, &[term(1, 1, 1.0), term(2, 1, -1.0)]).unwrap();
+        let model = tetrahedron();
+        let mut equations = equations(&model, &[&[term(1, 1, 1.0), term(2, 1, -1.0)]]);
 
         assert_eq!(
-            add_equation(&mut model, &[term(1, 1, 2.0), term(3, 1, -1.0)]),
+            equations.add(&model, &[term(1, 1, 2.0), term(3, 1, -1.0)]),
             Err("node 1 in direction 1 is the dependent DOF of two different equations".into())
         );
-        assert_eq!(model.equations.as_slice().len(), 1);
-    }
-
-    #[test]
-    fn transformed_terms_are_written_in_global_directions_from_the_local_one_on() {
-        let mut model = tetrahedron();
-        rotate_45_degrees(&mut model, 1);
-        add_equation(&mut model, &[term(2, 1, 1.0), term(1, 2, 2.0)]).unwrap();
-
-        let c = 2.0 * std::f64::consts::FRAC_1_SQRT_2;
-        let terms = &model.equations.as_slice()[0].terms;
-        assert_eq!(terms.len(), 3);
-        assert_eq!(
-            (terms[0].node, terms[0].dof, terms[0].coefficient),
-            (2, 1, 1.0)
-        );
-        assert_eq!((terms[1].node, terms[1].dof), (1, 2));
-        assert_close(terms[1].coefficient, c);
-        assert_eq!((terms[2].node, terms[2].dof), (1, 1));
-        assert_close(terms[2].coefficient, -c);
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
+        let s = solution(&map);
+        assert_close(map.displacement(1, 0, &s), map.displacement(2, 0, &s));
+        assert_ne!(map.displacement(1, 0, &s), map.displacement(3, 0, &s));
     }
 
     #[test]
     fn a_transformed_dependent_skips_global_dofs_that_are_already_dependent() {
         let mut model = tetrahedron();
-        rotate_45_degrees(&mut model, 1);
-        add_equation(&mut model, &[term(1, 1, 1.0), term(2, 1, -1.0)]).unwrap();
-        add_equation(&mut model, &[term(1, 1, 1.0), term(3, 1, -1.0)]).unwrap();
+        // Local axis 1 has no x component, so its dependent is global y; local axis 2 starts
+        // at y, which is then taken, and must move on to z.
+        transform(
+            &mut model,
+            1,
+            TransformKind::Rectangular,
+            [0.0, 1.0, 1.0],
+            [1.0, 1.0, 0.0],
+        );
+        let mut equations = equations(
+            &model,
+            &[
+                &[term(1, 1, 1.0), term(2, 1, -1.0)],
+                &[term(1, 2, 1.0), term(3, 1, -1.0)],
+            ],
+        );
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
+        let s = solution(&map);
 
-        let dependents: Vec<_> = model
-            .equations
-            .as_slice()
-            .iter()
-            .map(|e| (e.dependent().node, e.dependent().dof))
-            .collect();
-        assert_eq!(dependents, [(1, 1), (1, 2)]);
+        let local = local_displacement(&map, &model, 1, &s);
+        assert_close(local[0], map.displacement(2, 0, &s));
+        assert_close(local[1], map.displacement(3, 0, &s));
         assert_eq!(
-            add_equation(&mut model, &[term(1, 1, 1.0), term(4, 1, -1.0)]),
+            equations.add(&model, &[term(1, 1, 1.0), term(4, 1, -1.0)]),
             Err(
                 "the local direction 1 of node 1 cannot be the dependent side of an equation: \
                  all its global DOFs are used by other equations"

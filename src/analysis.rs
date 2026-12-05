@@ -3,11 +3,12 @@
 
 use std::collections::HashMap;
 
-use crate::constraints::{Affine, DofMap};
+use crate::constraints::{Affine, DofMap, Equations};
 use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
+use crate::input::Deck;
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Deck, Dof, Elastic, Element, Model, NodeId, Step, to_global};
+use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
@@ -61,8 +62,8 @@ pub fn analyze<'a>(
         let number = index + 1;
         on_event(StepEvent::Started(number), times)?;
         let result = match fixed.resolve(step) {
-            Some(resolved) => solve_static_step(&deck.model, &resolved, solver, times),
-            None => solve_static_step(&deck.model, step, solver, times),
+            Some(resolved) => solve_static_step(deck, &resolved, solver, times),
+            None => solve_static_step(deck, step, solver, times),
         }?;
         fixed.finish_step(&result.displacements);
         total_time += step.time_period;
@@ -112,12 +113,15 @@ impl FixedDisplacements {
 }
 
 fn solve_static_step(
-    model: &Model,
+    deck: &Deck,
     step: &Step,
     solver: &dyn LinearSolver,
     times: &mut PhaseTimes,
 ) -> Result<StepResult> {
-    let (dofs, matrix, rhs) = timed(&mut times.assemble, || assemble(model, step))?;
+    let model = &deck.model;
+    let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
+        assemble(model, &deck.equations, step)
+    })?;
     let solution = solver.solve(matrix, &rhs, times).map_err(|e| match e {
         SolverError::Singular => Error::Singular,
         SolverError::Failed(message) => Error::SolverFailed(message),
@@ -126,8 +130,12 @@ fn solve_static_step(
 }
 
 /// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).
-fn assemble(model: &Model, step: &Step) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
-    let dofs = DofMap::new(model, step)?;
+fn assemble(
+    model: &Model,
+    equations: &Equations,
+    step: &Step,
+) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
+    let dofs = DofMap::new(model, equations, step)?;
     let element_unknowns: Vec<Vec<usize>> = model
         .elements
         .iter()

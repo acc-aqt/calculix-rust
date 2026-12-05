@@ -11,11 +11,11 @@ mod source;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::constraints;
+use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
-    Deck, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, EquationTerm,
+    Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, EquationTerm,
     IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, Orientation, Step, Totals,
     Transform, TransformKind,
 };
@@ -23,6 +23,17 @@ use cards::{Card, DataLine};
 use history::{Definitions, ElementFileLabel, Gravity, HistoryError, Op, Request, StepHistory};
 use loads::Amplitude;
 pub use source::DeckSource;
+
+/// A parsed deck: the model, its equations and its steps, ready for analysis.
+#[derive(Debug)]
+pub struct Deck {
+    pub model: Model,
+    /// `*EQUATION` constraints in input order, in global directions.
+    pub equations: Equations,
+    pub steps: Vec<Step>,
+    /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
+    pub heading: Vec<String>,
+}
 
 /// A message from reading the deck that does not stop the run.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +87,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
     cards.sort_by_key(|(order, ..)| *order);
     let mut reader = DeckReader {
         model: Model::default(),
+        equations: Equations::default(),
         history: StepHistory::new(Rc::clone(log)),
         steps: Vec::new(),
     };
@@ -239,6 +251,7 @@ fn is_restart_write_only(card: &Card) -> bool {
 
 struct DeckReader {
     model: Model,
+    equations: Equations,
     /// What carries over from step to step.
     history: StepHistory,
     steps: Vec<Step>,
@@ -273,6 +286,7 @@ impl DeckReader {
         }
         Ok(Deck {
             model: self.model,
+            equations: self.equations,
             steps: self.steps,
             heading: Vec::new(),
         })
@@ -777,7 +791,8 @@ impl DeckReader {
             }
             for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
                 terms[0].node = node;
-                constraints::add_equation(&mut self.model, &terms)
+                self.equations
+                    .add(&self.model, &terms)
                     .map_err(|message| header.error(message))?;
             }
         }

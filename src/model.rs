@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::constraints::Equations;
 use crate::material::Axes;
 
 pub type NodeId = usize;
@@ -169,8 +168,6 @@ pub struct Model {
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
-    /// `*EQUATION` constraints in input order, in global directions.
-    pub equations: Equations,
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,
@@ -313,12 +310,4 @@ pub struct Step {
     pub gravity: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
     pub files: FileRequests,
-}
-
-#[derive(Debug)]
-pub struct Deck {
-    pub model: Model,
-    pub steps: Vec<Step>,
-    /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
-    pub heading: Vec<String>,
 }
