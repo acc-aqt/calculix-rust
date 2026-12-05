@@ -21,6 +21,7 @@ mod timing;
 
 use std::time::Instant;
 
+use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
 pub use input::{Handling, KEYWORDS, Keyword};
 pub use model::ElementType;
@@ -42,7 +43,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut times = PhaseTimes::default();
     let job = &options.job;
     let input_path = format!("{job}.inp");
-    let mut deck = timed(&mut times.parse, || input::read_deck(&input_path))?;
+    let deck = timed(&mut times.parse, || input::read_deck(&input_path))?;
     if options.check_only {
         println!(" {input_path}: all keywords, parameters and element types are supported");
         return Ok(());
@@ -52,20 +53,24 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut frd = timed(&mut times.write, || {
         frd::FrdWriter::new(&deck.model, &deck.heading)
     });
-    let mut total_time = 0.0;
-    let mut fixed = analysis::FixedDisplacements::default();
-    for (index, step) in deck.steps.iter_mut().enumerate() {
-        println!(" STEP {:>12}\n\n Static analysis was selected\n", index + 1);
-        fixed.apply(step);
-        let step = &*step;
-        let result = analysis::solve_static_step(&deck.model, step, &solver, &mut times)?;
-        fixed.finish_step(&result.displacements);
-        total_time += step.time_period;
-        timed(&mut times.write, || {
-            dat::write_step(&mut dat, &deck.model, index + 1, total_time, step, &result);
-            frd.write_step(&deck.model, index + 1, total_time, step, &result);
-        });
-    }
+    analysis::analyze(&deck, &solver, &mut times, |event, times| {
+        match event {
+            StepEvent::Started(number) => {
+                println!(" STEP {number:>12}\n\n Static analysis was selected\n");
+            }
+            StepEvent::Finished(outcome) => timed(&mut times.write, || {
+                let StepOutcome {
+                    number,
+                    total_time,
+                    step,
+                    result,
+                } = outcome;
+                dat::write_step(&mut dat, &deck.model, number, total_time, step, &result);
+                frd.write_step(&deck.model, number, total_time, step, &result);
+            }),
+        }
+        Ok(())
+    })?;
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
         write_file(&format!("{job}.frd"), &frd.finish())
