@@ -26,7 +26,21 @@ fn case_blanks_comments_heading_and_whitelist_give_the_same_results_as_the_flat_
     assert_same_results_as_flat_deck("parser_syntax");
 }
 
-/// A complete valid deck; `{MODEL}` and `{STEP}` mark where tests splice extra cards.
+/// The in-process comparisons above cannot see print requests, which only show in the
+/// `.dat`; this binary run catches a misparsed `*NODE PRINT` written with mixed case, blanks
+/// and parameters spread over nested includes.
+#[test]
+fn binary_prints_the_same_dat_for_the_syntax_and_include_variants_as_for_the_flat_deck() {
+    let flat = common::run_stored_deck("parser_sets");
+    assert!(flat.succeeded(), "parser_sets failed:\n{}", flat.stderr);
+    for name in ["parser_syntax", "parser_include"] {
+        let run = common::run_stored_deck(name);
+        assert!(run.succeeded(), "{name} failed:\n{}", run.stderr);
+        assert_eq!(run.dat_text(), flat.dat_text(), "{name} vs parser_sets");
+    }
+}
+
+/// A complete valid deck;`{MODEL}` and `{STEP}` mark where tests splice extra cards.
 const DECK: &str = "\
 *NODE,NSET=NALL
 1,0,0,0
