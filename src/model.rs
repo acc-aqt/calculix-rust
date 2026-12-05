@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::constraints::Equations;
 use crate::material::Axes;
 
 pub type NodeId = usize;
@@ -168,9 +169,8 @@ pub struct Model {
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
-    /// `*EQUATION` constraints in input order; terms on transformed nodes are already
-    /// expanded into global directions.
-    pub equations: Vec<Equation>,
+    /// `*EQUATION` constraints in input order, in global directions.
+    pub equations: Equations,
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,

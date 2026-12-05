@@ -8,13 +8,13 @@ mod loads;
 
 use std::collections::BTreeMap;
 
-use crate::constraints::SMALL_DEPENDENT_COEFFICIENT;
+use crate::constraints;
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
-    Deck, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, Equation,
-    EquationTerm, FileRequests, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    Orientation, PrintRequest, Step, Totals, Transform, TransformKind,
+    Deck, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, EquationTerm,
+    FileRequests, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, Orientation,
+    PrintRequest, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
 use loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
@@ -785,79 +785,11 @@ impl DeckReader {
             }
             for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
                 terms[0].node = node;
-                self.add_equation(header, &terms)?;
+                constraints::add_equation(&mut self.model, &terms)
+                    .map_err(|message| header.error(message))?;
             }
         }
         Ok(())
-    }
-
-    fn add_equation(&mut self, header: &DataLine, terms: &[EquationTerm]) -> Result<()> {
-        let terms = self.expand_transformed_terms(header, terms)?;
-        let dependent = terms[0];
-        if self
-            .model
-            .equations
-            .iter()
-            .any(|e| (e.dependent().node, e.dependent().dof) == (dependent.node, dependent.dof))
-        {
-            return Err(header.error(format!(
-                "node {} in direction {} is the dependent DOF of two different equations",
-                dependent.node, dependent.dof
-            )));
-        }
-        self.model.equations.push(Equation { terms });
-        Ok(())
-    }
-
-    /// ccx equations.f: a term c·u_local(dir) on a transformed node becomes Σ_j c·a(j,dir)·u_j
-    /// (global directions starting at dir, |a| < 1e-5 dropped). For the first term the
-    /// global direction that comes first is the dependent one: the first from dir on that is
-    /// not the dependent DOF of an earlier equation and has |a| >= 1e-5.
-    fn expand_transformed_terms(
-        &self,
-        header: &DataLine,
-        terms: &[EquationTerm],
-    ) -> Result<Vec<EquationTerm>> {
-        let mut expanded = Vec::with_capacity(terms.len());
-        for (index, term) in terms.iter().enumerate() {
-            let Some(axes) = self.model.local_axes(term.node) else {
-                expanded.push(*term);
-                continue;
-            };
-            let column = term.dof - 1;
-            let usable =
-                |direction: usize| axes[direction][column].abs() >= SMALL_DEPENDENT_COEFFICIENT;
-            let mut start = column;
-            if index == 0 {
-                start = (0..3)
-                    .map(|k| (column + k) % 3)
-                    .find(|&direction| {
-                        usable(direction)
-                            && !self.model.equations.iter().any(|e| {
-                                (e.dependent().node, e.dependent().dof)
-                                    == (term.node, direction + 1)
-                            })
-                    })
-                    .ok_or_else(|| {
-                        header.error(format!(
-                            "the local direction {} of node {} cannot be the dependent side of \
-                             an equation: all its global DOFs are used by other equations",
-                            term.dof, term.node
-                        ))
-                    })?;
-            }
-            expanded.extend(
-                (0..3)
-                    .map(|k| (start + k) % 3)
-                    .filter(|&direction| usable(direction))
-                    .map(|direction| EquationTerm {
-                        node: term.node,
-                        dof: direction + 1,
-                        coefficient: term.coefficient * axes[direction][column],
-                    }),
-            );
-        }
-        Ok(expanded)
     }
 
     fn equation_node(&self, data: &DataLine, first: usize) -> Result<NodeId> {
