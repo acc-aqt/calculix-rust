@@ -33,10 +33,7 @@ pub struct Inventory {
 
 impl Inventory {
     pub fn load() -> Self {
-        let text = crate::read(PATH);
-        let table: toml::Table = text
-            .parse()
-            .unwrap_or_else(|e| panic!("{PATH} is not valid TOML: {e}"));
+        let table = crate::read_toml(PATH);
         let items = |category: &str| -> Vec<Item> {
             let entries = table[category]
                 .as_array()

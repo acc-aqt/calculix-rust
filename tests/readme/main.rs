@@ -27,6 +27,12 @@ pub fn read(relative: &str) -> String {
         .unwrap_or_else(|e| panic!("cannot read {relative}: {e}"))
 }
 
+pub fn read_toml(relative: &str) -> toml::Table {
+    read(relative)
+        .parse()
+        .unwrap_or_else(|e| panic!("{relative} is not valid TOML: {e}"))
+}
+
 pub fn write(relative: &str, contents: &str) {
     std::fs::write(repo_path(relative), contents)
         .unwrap_or_else(|e| panic!("cannot write {relative}: {e}"));

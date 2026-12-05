@@ -38,9 +38,7 @@ pub struct Notes {
 
 impl Notes {
     pub fn load() -> Self {
-        let table: toml::Table = crate::read(PATH)
-            .parse()
-            .unwrap_or_else(|e| panic!("{PATH} is not valid TOML: {e}"));
+        let table = crate::read_toml(PATH);
         check_keys(
             &table,
             "the top level",

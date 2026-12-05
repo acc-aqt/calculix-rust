@@ -18,9 +18,7 @@ pub struct Deck {
 }
 
 pub fn load() -> Vec<Deck> {
-    let table: toml::Table = crate::read(PATH)
-        .parse()
-        .unwrap_or_else(|e| panic!("{PATH} is not valid TOML: {e}"));
+    let table = crate::read_toml(PATH);
     let strings = |value: &toml::Value| -> Vec<String> {
         value
             .as_array()
