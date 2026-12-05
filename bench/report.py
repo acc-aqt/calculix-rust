@@ -15,6 +15,7 @@ Usage (repo root, calculix-bench python):
   python3 bench/report.py                       # reuse CSVs, regenerate report + plots
   python3 bench/report.py --rerun accuracy,suite  # or --rerun all
 """
+
 import argparse
 import csv
 import math
@@ -50,21 +51,31 @@ SURFACE, INK, INK_2, GRID, AXIS = "#ffffff", "#191919", "#666666", "#e7e7e7", "#
 SLOTS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 # Fixed colour per element type: linear types take slots 1-4, quadratic types 5-8, so each
 # convergence panel (linear or quadratic) shows one validated four-hue set.
-ELEMENT_STYLE = {"C3D8": (SLOTS[0], "o"), "C3D8R": (SLOTS[1], "s"), "C3D4": (SLOTS[2], "^"),
-                 "C3D6": (SLOTS[3], "D"), "C3D20": (SLOTS[4], "o"), "C3D20R": (SLOTS[5], "s"),
-                 "C3D10": (SLOTS[6], "^"), "C3D15": (SLOTS[7], "D")}
+ELEMENT_STYLE = {
+    "C3D8": (SLOTS[0], "o"),
+    "C3D8R": (SLOTS[1], "s"),
+    "C3D4": (SLOTS[2], "^"),
+    "C3D6": (SLOTS[3], "D"),
+    "C3D20": (SLOTS[4], "o"),
+    "C3D20R": (SLOTS[5], "s"),
+    "C3D10": (SLOTS[6], "^"),
+    "C3D15": (SLOTS[7], "D"),
+}
 LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6"]
 QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15"]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
 # ---------------------------------------------------------------- inputs
 
+
 def read_notes(path):
     """The entries of each list in the notes file that are tagged for the report."""
     with open(path, "rb") as f:
         notes = tomllib.load(f)
-    return {kind: [e for e in notes.get(kind, []) if "report" in e["render"]]
-            for kind in ("differences", "tolerance_decisions", "comparison_notes", "dev_vs_2_24")}
+    return {
+        kind: [e for e in notes.get(kind, []) if "report" in e["render"]]
+        for kind in ("differences", "tolerance_decisions", "comparison_notes", "dev_vs_2_24")
+    }
 
 
 def read_csv(path):
@@ -106,6 +117,7 @@ def read_classification(path):
 
 # ---------------------------------------------------------------- environment
 
+
 def command_output(command):
     """stdout of command ("" if it cannot run); the exit code is ignored."""
     try:
@@ -123,8 +135,11 @@ def collect_environment(ccx):
     return {
         "measured (date)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "ccx-rs commit": commit,
-        "ccx version": f"CalculiX {version} ({ccx})" if (version := ccx_version(ccx)) else "unknown",
-        "machine": command_output(["sysctl", "-n", "machdep.cpu.brand_string"]) or platform.processor(),
+        "ccx version": f"CalculiX {version} ({ccx})"
+        if (version := ccx_version(ccx))
+        else "unknown",
+        "machine": command_output(["sysctl", "-n", "machdep.cpu.brand_string"])
+        or platform.processor(),
         "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
         "cores": str(os.cpu_count()),
         "memory": f"{memory / 2**30:.0f} GB" if memory else "unknown",
@@ -146,13 +161,17 @@ def read_environment(path):
 
 # ---------------------------------------------------------------- re-measuring
 
+
 def build_release():
     subprocess.run(["cargo", "build", "--release"], cwd=REPO, check=True)
 
 
 def run_accuracy(results):
-    subprocess.run([PYTHON, str(REPO / "bench/accuracy.py"), "--jobs", "6", "--out", str(results)],
-                   cwd=REPO, check=True)
+    subprocess.run(
+        [PYTHON, str(REPO / "bench/accuracy.py"), "--jobs", "6", "--out", str(results)],
+        cwd=REPO,
+        check=True,
+    )
 
 
 def run_perf(results):
@@ -177,17 +196,29 @@ def run_suite_deck(deck_dir, reference, ccx_rs):
         work = Path(tmp) / name
         shutil.copytree(deck_dir, work)
         start = datetime.now()
-        result = subprocess.run([str(ccx_rs), "-i", name], cwd=work, capture_output=True,
-                                env=dict(os.environ, OMP_NUM_THREADS="1"))
+        result = subprocess.run(
+            [str(ccx_rs), "-i", name],
+            cwd=work,
+            capture_output=True,
+            env=dict(os.environ, OMP_NUM_THREADS="1"),
+        )
         seconds = (datetime.now() - start).total_seconds()
         if result.returncode != 0:
             return {"deck": name, "status": "error", "gate_ratio": "", "seconds": f"{seconds:.3f}"}
-        ratio = max(outputs.gate_ratio(outputs.read_dat(work / f"{name}.dat"),
-                                       outputs.read_dat(reference / f"{name}.dat")),
-                    outputs.gate_ratio(outputs.read_frd(work / f"{name}.frd"),
-                                       outputs.read_frd(reference / f"{name}.frd")))
-    return {"deck": name, "status": "pass" if ratio <= 1.0 else "fail", "gate_ratio": f"{ratio:.3g}",
-            "seconds": f"{seconds:.3f}"}
+        ratio = max(
+            outputs.gate_ratio(
+                outputs.read_dat(work / f"{name}.dat"), outputs.read_dat(reference / f"{name}.dat")
+            ),
+            outputs.gate_ratio(
+                outputs.read_frd(work / f"{name}.frd"), outputs.read_frd(reference / f"{name}.frd")
+            ),
+        )
+    return {
+        "deck": name,
+        "status": "pass" if ratio <= 1.0 else "fail",
+        "gate_ratio": f"{ratio:.3g}",
+        "seconds": f"{seconds:.3f}",
+    }
 
 
 def write_rows(path, rows):
@@ -198,6 +229,7 @@ def write_rows(path, rows):
 
 
 # ---------------------------------------------------------------- formatting
+
 
 def table(header, rows):
     lines = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
@@ -229,6 +261,7 @@ def figure_link(plots, name, caption):
 
 # ---------------------------------------------------------------- plots
 
+
 def style_axes(ax, title=None):
     ax.set_facecolor(SURFACE)
     ax.grid(True, which="major", color=GRID, linewidth=1, linestyle="-")
@@ -243,19 +276,39 @@ def style_axes(ax, title=None):
 
 
 def new_figure(rows, cols, width, height, title, subtitle):
-    plt.rcParams.update({"font.family": "sans-serif", "font.size": 9, "text.color": INK,
-                         "axes.labelcolor": INK_2})
+    plt.rcParams.update(
+        {"font.family": "sans-serif", "font.size": 9, "text.color": INK, "axes.labelcolor": INK_2}
+    )
     fig, axes = plt.subplots(rows, cols, figsize=(width, height), squeeze=False, facecolor=SURFACE)
-    fig.text(0.01, 1 - 0.22 / height, title, color=INK, fontsize=11, fontweight="bold",
-             ha="left", va="top")
+    fig.text(
+        0.01,
+        1 - 0.22 / height,
+        title,
+        color=INK,
+        fontsize=11,
+        fontweight="bold",
+        ha="left",
+        va="top",
+    )
     fig.text(0.01, 1 - 0.45 / height, subtitle, color=INK_2, fontsize=8.5, ha="left", va="top")
     return fig, axes
 
 
 def series_line(ax, xs, ys, colour, marker, label):
-    ax.plot(xs, ys, color=colour, linewidth=2, solid_joinstyle="round", solid_capstyle="round",
-            marker=marker, markersize=6, markerfacecolor=colour, markeredgecolor=SURFACE,
-            markeredgewidth=1.5, label=label)
+    ax.plot(
+        xs,
+        ys,
+        color=colour,
+        linewidth=2,
+        solid_joinstyle="round",
+        solid_capstyle="round",
+        marker=marker,
+        markersize=6,
+        markerfacecolor=colour,
+        markeredgecolor=SURFACE,
+        markeredgewidth=1.5,
+        label=label,
+    )
 
 
 def save(fig, path):
@@ -266,18 +319,27 @@ def save(fig, path):
 
 def plot_convergence(benchmark, rows, path):
     quantities = sorted({r["quantity"] for r in rows})
-    fig, axes = new_figure(len(quantities), 2, 9, 2.6 * len(quantities) + 0.8,
-                           f"Convergence: {benchmark}",
-                           "|relative error| of ccx-rs vs the analytical solution, by element size h "
-                           "(log-log; zero errors omitted)")
+    fig, axes = new_figure(
+        len(quantities),
+        2,
+        9,
+        2.6 * len(quantities) + 0.8,
+        f"Convergence: {benchmark}",
+        "|relative error| of ccx-rs vs the analytical solution, by element size h "
+        "(log-log; zero errors omitted)",
+    )
     for i, quantity in enumerate(quantities):
         for j, (family, kinds) in enumerate((("linear", LINEAR), ("quadratic", QUADRATIC))):
             ax = axes[i][j]
             style_axes(ax, f"{quantity} - {family} elements")
             for kind in kinds:
-                series = sorted((float(r["h"]), abs(float(r["error_ccx_rs"]))) for r in rows
-                                if r["quantity"] == quantity and r["element"] == kind
-                                and float(r["error_ccx_rs"]) != 0.0)
+                series = sorted(
+                    (float(r["h"]), abs(float(r["error_ccx_rs"])))
+                    for r in rows
+                    if r["quantity"] == quantity
+                    and r["element"] == kind
+                    and float(r["error_ccx_rs"]) != 0.0
+                )
                 if series:
                     colour, marker = ELEMENT_STYLE[kind]
                     series_line(ax, *zip(*series), colour, marker, kind)
@@ -299,10 +361,15 @@ def plot_accuracy_delta(rows, path):
     cols = min(len(benchmarks), 3)
     grid_rows = math.ceil(len(benchmarks) / cols)
     floor = 1e-10
-    fig, axes = new_figure(grid_rows, cols, 9, 2.6 * grid_rows + 1.1,
-                           "ccx-rs vs ccx 2.24: gate ratio per mesh level",
-                           "worst max|a-b| / allowed difference over all output blocks of a run; "
-                           f"<= 1 passes; identical outputs (0) drawn at {floor:g}")
+    fig, axes = new_figure(
+        grid_rows,
+        cols,
+        9,
+        2.6 * grid_rows + 1.1,
+        "ccx-rs vs ccx 2.24: gate ratio per mesh level",
+        "worst max|a-b| / allowed difference over all output blocks of a run; "
+        f"<= 1 passes; identical outputs (0) drawn at {floor:g}",
+    )
     for index, benchmark in enumerate(benchmarks):
         ax = axes[index // cols][index % cols]
         style_axes(ax, benchmark)
@@ -315,8 +382,9 @@ def plot_accuracy_delta(rows, path):
                     worst[level] = max(worst.get(level, 0.0), float(r["gate_ratio"]))
             if worst:
                 levels = sorted(worst)
-                series_line(ax, levels, [max(worst[lv], floor) for lv in levels], colour,
-                            marker, element)
+                series_line(
+                    ax, levels, [max(worst[lv], floor) for lv in levels], colour, marker, element
+                )
         ax.set_xscale("log", base=2)
         ax.set_yscale("log")
         ax.set_ylim(floor / 3, 3.0)
@@ -328,17 +396,31 @@ def plot_accuracy_delta(rows, path):
     for ax in fig.axes:
         for handle, label in zip(*ax.get_legend_handles_labels()):
             handles.setdefault(label, handle)
-    fig.legend(list(handles.values()), list(handles), ncol=8, fontsize=7.5, frameon=False,
-               labelcolor=INK, loc="upper left", bbox_to_anchor=(0.0, 1 - 0.62 / fig.get_figheight()))
+    fig.legend(
+        list(handles.values()),
+        list(handles),
+        ncol=8,
+        fontsize=7.5,
+        frameon=False,
+        labelcolor=INK,
+        loc="upper left",
+        bbox_to_anchor=(0.0, 1 - 0.62 / fig.get_figheight()),
+    )
     fig.tight_layout(rect=(0, 0, 1, 1 - 0.95 / fig.get_figheight()))
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
 
 
 def perf_series(perf, solver, threads, kind, value):
-    points = sorted((int(r["dofs"]), number(r[value])) for r in perf
-                    if r["source"] == "sweep" and r["solver"] == solver and int(r["threads"]) == threads
-                    and r["kind"] == kind and number(r[value]) is not None)
+    points = sorted(
+        (int(r["dofs"]), number(r[value]))
+        for r in perf
+        if r["source"] == "sweep"
+        and r["solver"] == solver
+        and int(r["threads"]) == threads
+        and r["kind"] == kind
+        and number(r[value]) is not None
+    )
     return points
 
 
@@ -355,8 +437,15 @@ def plot_perf_grid(perf, value, ylabel, title, subtitle, path):
                 if points:
                     series_line(ax, *zip(*points), colour, marker, label)
                     x, y = points[-1]
-                    ax.annotate(f"{y:.3g}", (x, y), xytext=(6, 0), textcoords="offset points",
-                                va="center", fontsize=7.5, color=INK)
+                    ax.annotate(
+                        f"{y:.3g}",
+                        (x, y),
+                        xytext=(6, 0),
+                        textcoords="offset points",
+                        va="center",
+                        fontsize=7.5,
+                        color=INK,
+                    )
             ax.set_xscale("log")
             ax.set_yscale("log")
             ax.set_xlabel("degrees of freedom")
@@ -367,13 +456,24 @@ def plot_perf_grid(perf, value, ylabel, title, subtitle, path):
 
 
 def plot_phases(perf, path):
-    rows = [r for r in perf if r["solver"] == "ccx-rs" and number(r["total"]) is not None
-            and (nominal_dofs(r) >= SOFT_GOAL_DOFS or r["source"] == "real")]
+    rows = [
+        r
+        for r in perf
+        if r["solver"] == "ccx-rs"
+        and number(r["total"]) is not None
+        and (nominal_dofs(r) >= SOFT_GOAL_DOFS or r["source"] == "real")
+    ]
     rows.sort(key=lambda r: (r["source"], r["kind"], int(r["dofs"]), int(r["threads"])))
     labels = [f"{r['case']}, {r['threads']}t" for r in rows]
-    fig, axes = new_figure(1, 1, 9, 0.42 * len(rows) + 1.6, "ccx-rs phase breakdown",
-                           "wall-clock seconds per phase (single --timing run per configuration, "
-                           "cases >= 100k DOF and real decks)")
+    fig, axes = new_figure(
+        1,
+        1,
+        9,
+        0.42 * len(rows) + 1.6,
+        "ccx-rs phase breakdown",
+        "wall-clock seconds per phase (single --timing run per configuration, "
+        "cases >= 100k DOF and real decks)",
+    )
     ax = axes[0][0]
     style_axes(ax)
     ax.grid(True, axis="x", color=GRID)
@@ -381,25 +481,52 @@ def plot_phases(perf, path):
     left = [0.0] * len(rows)
     for k, phase in enumerate(PHASES):
         widths = [number(r[phase]) or 0.0 for r in rows]
-        ax.barh(labels, widths, left=left, height=0.55, color=SLOTS[k], edgecolor=SURFACE,
-                linewidth=1.5, label=phase)
+        ax.barh(
+            labels,
+            widths,
+            left=left,
+            height=0.55,
+            color=SLOTS[k],
+            edgecolor=SURFACE,
+            linewidth=1.5,
+            label=phase,
+        )
         left = [a + b for a, b in zip(left, widths)]
     for y, total in enumerate(number(r["total"]) for r in rows):
-        ax.annotate(f"{total:.3g} s", (total, y), xytext=(4, 0), textcoords="offset points",
-                    va="center", fontsize=7.5, color=INK)
+        ax.annotate(
+            f"{total:.3g} s",
+            (total, y),
+            xytext=(4, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=7.5,
+            color=INK,
+        )
     ax.invert_yaxis()
     ax.set_xlabel("seconds")
     ax.margins(x=0.08)
-    ax.legend(ncol=len(PHASES), fontsize=7.5, frameon=False, labelcolor=INK,
-              loc="lower left", bbox_to_anchor=(0, 1.0))
+    ax.legend(
+        ncol=len(PHASES),
+        fontsize=7.5,
+        frameon=False,
+        labelcolor=INK,
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
+    )
     save(fig, path)
 
 
 def plot_speedup(perf, path):
     threads = sorted({int(r["threads"]) for r in perf})
     kinds = sorted({r["kind"] for r in perf if r["source"] == "sweep"})
-    fig, axes = new_figure(1, len(threads), 9, 3.4, "ccx 2.24 time / ccx-rs time",
-                           "median wall clock at the same thread count; above 1 = ccx-rs faster")
+    fig, axes = new_figure(
+        1,
+        len(threads),
+        9,
+        3.4,
+        "ccx 2.24 time / ccx-rs time",
+        "median wall clock at the same thread count; above 1 = ccx-rs faster",
+    )
     for j, t in enumerate(threads):
         ax = axes[0][j]
         style_axes(ax, f"{t} thread{'s' if t > 1 else ''}")
@@ -422,31 +549,75 @@ def plot_speedup(perf, path):
 
 # ---------------------------------------------------------------- sections
 
+
 def accuracy_section(rows, summary, plots):
-    out = ["## Accuracy against analytical solutions", "",
-           "Each benchmark is a mesh-refinement series per element type, run through ccx-rs "
-           "and ccx 2.24 on identical decks (bench/accuracy.py, bench/benchmarks.py). Rate = "
-           "observed convergence order of |error| in h from the two finest levels above the "
-           "print-precision noise floor (\"exact\" = reproduced to print precision). Verdict: "
-           "ok = rate within 0.3 of the expected order and finest error within the limit; "
-           "waived = a documented element limitation (reasons below); a waiver never covers "
-           "ccx-rs vs ccx agreement.", ""]
-    body = [[s["benchmark"], s["element"], s["quantity"], s["levels"], s["finest_dof"],
-             s["expected_rate"] or "-", s["observed_rate"], percent(s["finest_error"]),
-             f"{100 * float(s['finest_limit']):g}%", verdict(s)] for s in summary]
-    out.append(table(["benchmark", "element", "quantity", "levels", "finest DOF", "expected rate",
-                      "observed rate", "finest error", "limit", "verdict"], body))
+    out = [
+        "## Accuracy against analytical solutions",
+        "",
+        "Each benchmark is a mesh-refinement series per element type, run through ccx-rs "
+        "and ccx 2.24 on identical decks (bench/accuracy.py, bench/benchmarks.py). Rate = "
+        "observed convergence order of |error| in h from the two finest levels above the "
+        'print-precision noise floor ("exact" = reproduced to print precision). Verdict: '
+        "ok = rate within 0.3 of the expected order and finest error within the limit; "
+        "waived = a documented element limitation (reasons below); a waiver never covers "
+        "ccx-rs vs ccx agreement.",
+        "",
+    ]
+    body = [
+        [
+            s["benchmark"],
+            s["element"],
+            s["quantity"],
+            s["levels"],
+            s["finest_dof"],
+            s["expected_rate"] or "-",
+            s["observed_rate"],
+            percent(s["finest_error"]),
+            f"{100 * float(s['finest_limit']):g}%",
+            verdict(s),
+        ]
+        for s in summary
+    ]
+    out.append(
+        table(
+            [
+                "benchmark",
+                "element",
+                "quantity",
+                "levels",
+                "finest DOF",
+                "expected rate",
+                "observed rate",
+                "finest error",
+                "limit",
+                "verdict",
+            ],
+            body,
+        )
+    )
     counts = {v: sum(1 for s in summary if verdict(s) == v) for v in ("ok", "waived")}
-    out += ["", f"{len(summary)} benchmark/element/quantity series: {counts['ok']} ok, "
-            f"{counts['waived']} waived, {len(summary) - sum(counts.values())} failed.", "",
-            "### Waivers", ""]
-    out += [f"- **{s['benchmark']} {s['element']} {s['quantity']}** "
-            f"(finest error {percent(s['finest_error'])}, rate {s['observed_rate']}): {s['exception']}"
-            for s in summary if s["exception"] and verdict(s) == "waived"]
+    out += [
+        "",
+        f"{len(summary)} benchmark/element/quantity series: {counts['ok']} ok, "
+        f"{counts['waived']} waived, {len(summary) - sum(counts.values())} failed.",
+        "",
+        "### Waivers",
+        "",
+    ]
+    out += [
+        f"- **{s['benchmark']} {s['element']} {s['quantity']}** "
+        f"(finest error {percent(s['finest_error'])}, rate {s['observed_rate']}): {s['exception']}"
+        for s in summary
+        if s["exception"] and verdict(s) == "waived"
+    ]
     unused = [s for s in summary if s["exception"] and verdict(s) == "ok"]
     if unused:
-        out += ["", "Waivers on file whose series now meets both criteria: " +
-                ", ".join(f"{s['benchmark']} {s['element']} {s['quantity']}" for s in unused) + "."]
+        out += [
+            "",
+            "Waivers on file whose series now meets both criteria: "
+            + ", ".join(f"{s['benchmark']} {s['element']} {s['quantity']}" for s in unused)
+            + ".",
+        ]
     out += ["", "### Convergence plots", ""]
     for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
         name = f"convergence_{benchmark}.png"
@@ -456,11 +627,15 @@ def accuracy_section(rows, summary, plots):
 
 
 def agreement_section(rows, summary, suite, plots, notes):
-    out = ["## Agreement between ccx-rs and ccx 2.24", "",
-           "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12, with "
-           "identical block structure. Gate ratio = worst max|a-b| / allowed difference over all "
-           "blocks of a run: <= 1 passes, 0 = identical. These decisions refine the spec gate "
-           "(maintainer-approved during v1):", ""]
+    out = [
+        "## Agreement between ccx-rs and ccx 2.24",
+        "",
+        "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12, with "
+        "identical block structure. Gate ratio = worst max|a-b| / allowed difference over all "
+        "blocks of a run: <= 1 passes, 0 = identical. These decisions refine the spec gate "
+        "(maintainer-approved during v1):",
+        "",
+    ]
     out += entry_lines(notes["tolerance_decisions"]) + [""]
     out += ["How specific outputs are compared:", ""]
     out += entry_lines(notes["comparison_notes"]) + [""]
@@ -471,44 +646,92 @@ def agreement_section(rows, summary, suite, plots, notes):
     for name, group in by_benchmark.items():
         decks = [r for r in rows if r["benchmark"] == name]
         runs = {(r["element"], r["level"]) for r in decks}
-        body.append([name, len(runs), max(float(s["max_gate_ratio"]) for s in group),
-                     f"{max(float(s['max_ccx_rs_vs_ccx_error_diff']) for s in group):.2g}",
-                     "yes" if all(truthy(s["outputs_agree"]) for s in group) else "NO"])
+        body.append(
+            [
+                name,
+                len(runs),
+                max(float(s["max_gate_ratio"]) for s in group),
+                f"{max(float(s['max_ccx_rs_vs_ccx_error_diff']) for s in group):.2g}",
+                "yes" if all(truthy(s["outputs_agree"]) for s in group) else "NO",
+            ]
+        )
     worst = max(rows, key=lambda r: float(r["gate_ratio"]))
-    out.append(table(["benchmark", "decks", "max gate ratio", "max error difference ccx-rs vs ccx",
-                      "all within gate"], body))
-    out += ["", f"Largest benchmark gate ratio: {worst['gate_ratio']} ({worst['benchmark']} "
-            f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF).", ""]
+    out.append(
+        table(
+            [
+                "benchmark",
+                "decks",
+                "max gate ratio",
+                "max error difference ccx-rs vs ccx",
+                "all within gate",
+            ],
+            body,
+        )
+    )
+    out += [
+        "",
+        f"Largest benchmark gate ratio: {worst['gate_ratio']} ({worst['benchmark']} "
+        f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF).",
+        "",
+    ]
     plot_accuracy_delta(rows, plots / "accuracy_delta.png")
     out += [figure_link(plots, "accuracy_delta.png", "ccx-rs vs ccx gate ratio per mesh level")]
     if suite:
         worst = max(suite, key=lambda r: number(r["gate_ratio"]) or 0.0)
         passing = sum(1 for r in suite if r["status"] == "pass")
-        out += ["", f"CalculiX test suite: {passing} of {len(suite)} stored in-scope decks within "
-                f"the gate against ccx 2.24 references; max gate ratio {worst['gate_ratio']} "
-                f"({worst['deck']}).", "", "<details><summary>Per-deck gate ratios</summary>", "",
-                table(["deck", "status", "gate ratio", "ccx-rs seconds"],
-                      [[r["deck"], r["status"], r["gate_ratio"], r["seconds"]] for r in suite]),
-                "", "</details>"]
+        out += [
+            "",
+            f"CalculiX test suite: {passing} of {len(suite)} stored in-scope decks within "
+            f"the gate against ccx 2.24 references; max gate ratio {worst['gate_ratio']} "
+            f"({worst['deck']}).",
+            "",
+            "<details><summary>Per-deck gate ratios</summary>",
+            "",
+            table(
+                ["deck", "status", "gate ratio", "ccx-rs seconds"],
+                [[r["deck"], r["status"], r["gate_ratio"], r["seconds"]] for r in suite],
+            ),
+            "",
+            "</details>",
+        ]
     return out
 
 
 def coverage_section(classification, suite):
     counts, decks, reasons = classification
     passing = sum(1 for r in suite if r["status"] == "pass")
-    out = ["## CalculiX test-suite coverage", "",
-           "scripts/classify_test_suite.py runs `ccx-rs --check` on every deck of the CalculiX "
-           "test suite: a deck is in scope iff ccx-rs accepts every keyword, parameter and "
-           "element type. In-scope decks are compared with ccx 2.24 output "
-           "(tests/ccx_test_suite.rs in `cargo test`; re-checked here by bench/report.py).", "",
-           table(["decks", "in scope (compared)", "passing", "excluded", "unsupported"],
-                 [[counts.get("decks", len(decks)), counts.get("in-scope", 0), passing,
-                   counts.get("excluded", 0), counts.get("unsupported", 0)]]),
-           "", "### Excluded in-scope decks", ""]
+    out = [
+        "## CalculiX test-suite coverage",
+        "",
+        "scripts/classify_test_suite.py runs `ccx-rs --check` on every deck of the CalculiX "
+        "test suite: a deck is in scope iff ccx-rs accepts every keyword, parameter and "
+        "element type. In-scope decks are compared with ccx 2.24 output "
+        "(tests/ccx_test_suite.rs in `cargo test`; re-checked here by bench/report.py).",
+        "",
+        table(
+            ["decks", "in scope (compared)", "passing", "excluded", "unsupported"],
+            [
+                [
+                    counts.get("decks", len(decks)),
+                    counts.get("in-scope", 0),
+                    passing,
+                    counts.get("excluded", 0),
+                    counts.get("unsupported", 0),
+                ]
+            ],
+        ),
+        "",
+        "### Excluded in-scope decks",
+        "",
+    ]
     excluded = [f"- **{name}**: {reason}" for name, status, reason in decks if status == "excluded"]
     out += excluded or ["None."]
-    out += ["", "### Top reasons for unsupported decks", "",
-            table(["first unsupported feature", "decks"], reasons)]
+    out += [
+        "",
+        "### Top reasons for unsupported decks",
+        "",
+        table(["first unsupported feature", "decks"], reasons),
+    ]
     return out
 
 
@@ -549,31 +772,37 @@ def performance_section(perf, plots):
     loads = [number(r["load_avg_1m"]) for r in perf if number(r["load_avg_1m"]) is not None]
     dates = sorted(r["date"] for r in perf if r["date"])
     threads = sorted({int(r["threads"]) for r in perf})
-    out = ["## Performance", "",
-           f"bench/perf.py, measured {dates[0][:16]} to {dates[-1][:16]} UTC on an otherwise idle "
-           f"machine (no other workload; run under `caffeinate` so the machine cannot sleep; 1-minute "
-           f"load average {min(loads):.2f}-{max(loads):.2f} when each timing started; this is the harness's "
-           "own load: the 1-minute average decays slowly after the preceding verification and "
-           "10-thread runs). Sweep = 2:1:1 "
-           "steel box clamped at x=0 under gravity (bench/sweep.py); real decks = bench/decks. Every "
-           "configuration is first run once and its results checked against the ccx 1-thread "
-           "reference with the accuracy gate; only verified configurations are timed: hyperfine, "
-           "that first run as warm-up, then 5 runs. Times are `median [min-max]` in seconds over "
-           "the timed runs (every run in perf.csv). Threads: OMP_NUM_THREADS for both solvers "
-           f"({', '.join(map(str, threads))}). Peak memory = maximum resident set size of the "
-           "verification run.", "",
-           "Scope: the size sweep covers C3D10 and C3D20R, the element types ticket #19 asks to "
-           "time. The other six types (C3D4, C3D6, C3D8, C3D8R, C3D15, C3D20) are covered by the "
-           "accuracy benchmarks and the test suite above but not timed. 1M DOF was not run: the "
-           "sparse factor alone would exceed this machine's memory (see the soft performance "
-           "goal).", "",
-           "Real decks: the NAFEMS LE10 fine meshes (C3D20 and C3D20R) from the calculix-models "
-           "project, with only *EL PRINT S, COORD reduced to S. Those meshes are mapped, not "
-           "unstructured. No other calculix-models deck is within v1 scope (`ccx-rs --check`): "
-           "the I-beam and tube benchmarks (also mapped meshes) use *COUPLING / *DISTRIBUTING "
-           "COUPLING, the lens-cap studies use *HYPERELASTIC (their mesh include files have no "
-           "step), and the tennis-impact studies use *SPRING. So no unstructured real deck could "
-           "be timed.", ""]
+    out = [
+        "## Performance",
+        "",
+        f"bench/perf.py, measured {dates[0][:16]} to {dates[-1][:16]} UTC on an otherwise idle "
+        f"machine (no other workload; run under `caffeinate` so the machine cannot sleep; 1-minute "
+        f"load average {min(loads):.2f}-{max(loads):.2f} when each timing started; this is the harness's "
+        "own load: the 1-minute average decays slowly after the preceding verification and "
+        "10-thread runs). Sweep = 2:1:1 "
+        "steel box clamped at x=0 under gravity (bench/sweep.py); real decks = bench/decks. Every "
+        "configuration is first run once and its results checked against the ccx 1-thread "
+        "reference with the accuracy gate; only verified configurations are timed: hyperfine, "
+        "that first run as warm-up, then 5 runs. Times are `median [min-max]` in seconds over "
+        "the timed runs (every run in perf.csv). Threads: OMP_NUM_THREADS for both solvers "
+        f"({', '.join(map(str, threads))}). Peak memory = maximum resident set size of the "
+        "verification run.",
+        "",
+        "Scope: the size sweep covers C3D10 and C3D20R, the element types ticket #19 asks to "
+        "time. The other six types (C3D4, C3D6, C3D8, C3D8R, C3D15, C3D20) are covered by the "
+        "accuracy benchmarks and the test suite above but not timed. 1M DOF was not run: the "
+        "sparse factor alone would exceed this machine's memory (see the soft performance "
+        "goal).",
+        "",
+        "Real decks: the NAFEMS LE10 fine meshes (C3D20 and C3D20R) from the calculix-models "
+        "project, with only *EL PRINT S, COORD reduced to S. Those meshes are mapped, not "
+        "unstructured. No other calculix-models deck is within v1 scope (`ccx-rs --check`): "
+        "the I-beam and tube benchmarks (also mapped meshes) use *COUPLING / *DISTRIBUTING "
+        "COUPLING, the lens-cap studies use *HYPERELASTIC (their mesh include files have no "
+        "step), and the tennis-impact studies use *SPRING. So no unstructured real deck could "
+        "be timed.",
+        "",
+    ]
     header = ["case", "DOF"]
     for t in threads:
         header += [f"ccx {t}t", f"ccx-rs {t}t", f"speed-up {t}t"]
@@ -583,24 +812,57 @@ def performance_section(perf, plots):
         line = [r["case"], f"{int(r['dofs']):,}"]
         for t in threads:
             ccx, rs = median(perf, r["case"], "ccx", t), median(perf, r["case"], "ccx-rs", t)
-            line += [time_with_spread(perf, r["case"], "ccx", t),
-                     time_with_spread(perf, r["case"], "ccx-rs", t), ratio_text(ccx, rs)]
-        line += [cell(perf, r["case"], "ccx", 1, "peak_rss_mb"), cell(perf, r["case"], "ccx-rs", 1, "peak_rss_mb")]
+            line += [
+                time_with_spread(perf, r["case"], "ccx", t),
+                time_with_spread(perf, r["case"], "ccx-rs", t),
+                ratio_text(ccx, rs),
+            ]
+        line += [
+            cell(perf, r["case"], "ccx", 1, "peak_rss_mb"),
+            cell(perf, r["case"], "ccx-rs", 1, "peak_rss_mb"),
+        ]
         body.append(line)
-    out += [table(header, body), "", "Speed-up = ccx time / ccx-rs time at the same thread count.", ""]
+    out += [
+        table(header, body),
+        "",
+        "Speed-up = ccx time / ccx-rs time at the same thread count.",
+        "",
+    ]
     unverified = [r for r in perf if r["verified"] != "yes"]
     if unverified:
-        out += ["Configurations that failed verification (not timed): " +
-                ", ".join(f"{r['case']} {r['solver']} {r['threads']}t ({r['verified']})" for r in unverified), ""]
-    plot_perf_grid(perf, "median_s", "median wall clock (s)", "Wall-clock time vs problem size",
-                   "median of 5 hyperfine runs, log-log", plots / "timing.png")
-    plot_perf_grid(perf, "peak_rss_mb", "peak RSS (MB)", "Peak memory vs problem size",
-                   "maximum resident set size, log-log", plots / "memory.png")
+        out += [
+            "Configurations that failed verification (not timed): "
+            + ", ".join(
+                f"{r['case']} {r['solver']} {r['threads']}t ({r['verified']})" for r in unverified
+            ),
+            "",
+        ]
+    plot_perf_grid(
+        perf,
+        "median_s",
+        "median wall clock (s)",
+        "Wall-clock time vs problem size",
+        "median of 5 hyperfine runs, log-log",
+        plots / "timing.png",
+    )
+    plot_perf_grid(
+        perf,
+        "peak_rss_mb",
+        "peak RSS (MB)",
+        "Peak memory vs problem size",
+        "maximum resident set size, log-log",
+        plots / "memory.png",
+    )
     plot_speedup(perf, plots / "speedup.png")
     plot_phases(perf, plots / "phases.png")
-    out += [figure_link(plots, "timing.png", "wall-clock time scaling"), "",
-            figure_link(plots, "speedup.png", "speed-up of ccx-rs over ccx"), "",
-            figure_link(plots, "memory.png", "peak memory scaling"), ""]
+    out += [
+        figure_link(plots, "timing.png", "wall-clock time scaling"),
+        "",
+        figure_link(plots, "speedup.png", "speed-up of ccx-rs over ccx"),
+        "",
+        figure_link(plots, "memory.png", "peak memory scaling"),
+        "",
+    ]
     out += phase_section(perf, plots)
     return out
 
@@ -608,13 +870,25 @@ def performance_section(perf, plots):
 def phase_section(perf, plots):
     rows = [r for r in perf if r["solver"] == "ccx-rs" and number(r["total"]) is not None]
     rows.sort(key=lambda r: (r["source"] != "sweep", r["kind"], int(r["dofs"]), int(r["threads"])))
-    out = ["### ccx-rs phase breakdown", "",
-           "From `ccx-rs --timing` on the verification run (one run, so it can differ slightly "
-           "from the hyperfine median). nnz(L) = stored factor entries.", "",
-           table(["case", "threads", "nnz(L)"] + PHASES + ["total"],
-                 [[r["case"], r["threads"], f"{int(float(r['nnz_l'])):,}"] +
-                  [seconds(r[p]) for p in PHASES] + [seconds(r["total"])] for r in rows]),
-           "", figure_link(plots, "phases.png", "ccx-rs phase breakdown"), ""]
+    out = [
+        "### ccx-rs phase breakdown",
+        "",
+        "From `ccx-rs --timing` on the verification run (one run, so it can differ slightly "
+        "from the hyperfine median). nnz(L) = stored factor entries.",
+        "",
+        table(
+            ["case", "threads", "nnz(L)"] + PHASES + ["total"],
+            [
+                [r["case"], r["threads"], f"{int(float(r['nnz_l'])):,}"]
+                + [seconds(r[p]) for p in PHASES]
+                + [seconds(r["total"])]
+                for r in rows
+            ],
+        ),
+        "",
+        figure_link(plots, "phases.png", "ccx-rs phase breakdown"),
+        "",
+    ]
     return out
 
 
@@ -636,8 +910,14 @@ def factor_extrapolation(perf, target):
     """(kind, GB of factor values at `target` DOF, exponent) from the two largest sweep sizes."""
     best = None
     for kind in sorted({r["kind"] for r in perf if r["source"] == "sweep"}):
-        points = sorted((int(r["dofs"]), float(r["nnz_l"])) for r in perf if r["kind"] == kind
-                        and r["source"] == "sweep" and r["solver"] == "ccx-rs" and number(r["nnz_l"]))
+        points = sorted(
+            (int(r["dofs"]), float(r["nnz_l"]))
+            for r in perf
+            if r["kind"] == kind
+            and r["source"] == "sweep"
+            and r["solver"] == "ccx-rs"
+            and number(r["nnz_l"])
+        )
         points = sorted(set(points))
         if len(points) < 2:
             continue
@@ -650,9 +930,13 @@ def factor_extrapolation(perf, target):
 
 
 def soft_goal_section(perf):
-    out = ["## Soft performance goal", "",
-           f"Goal (spec story 69): ccx-rs no slower than ccx single-threaded at >= {SOFT_GOAL_DOFS:,} "
-           "DOF. Sweep cases count by their nominal size (the 100k meshes have 91-92k DOF).", ""]
+    out = [
+        "## Soft performance goal",
+        "",
+        f"Goal (spec story 69): ccx-rs no slower than ccx single-threaded at >= {SOFT_GOAL_DOFS:,} "
+        "DOF. Sweep cases count by their nominal size (the 100k meshes have 91-92k DOF).",
+        "",
+    ]
     checked = []
     for r in perf_cases(perf):
         if nominal_dofs(r) < SOFT_GOAL_DOFS:
@@ -670,32 +954,42 @@ def soft_goal_section(perf):
         out.append("Shortfall:")
         for case, dofs, ccx, rs in slower:
             phase, share = dominant_phase(phases[case])
-            out.append(f"- {case} ({dofs:,} DOF): ccx-rs {rs:.2f} s vs ccx {ccx:.2f} s, {rs / ccx:.2f}x "
-                       f"slower; {phase} takes {100 * share:.0f}% of the ccx-rs run.")
+            out.append(
+                f"- {case} ({dofs:,} DOF): ccx-rs {rs:.2f} s vs ccx {ccx:.2f} s, {rs / ccx:.2f}x "
+                f"slower; {phase} takes {100 * share:.0f}% of the ccx-rs run."
+            )
         out.append("")
     faster = [c for c in checked if c[3] <= c[2]]
     if faster:
-        out.append("ccx-rs is no slower in: " + ", ".join(
-            f"{case} ({ccx / rs:.2f}x faster)" for case, _, ccx, rs in faster) + ".")
+        out.append(
+            "ccx-rs is no slower in: "
+            + ", ".join(f"{case} ({ccx / rs:.2f}x faster)" for case, _, ccx, rs in faster)
+            + "."
+        )
         out.append("")
     largest = max(checked, key=lambda c: c[1])
     phase, share = dominant_phase(phases[largest[0]])
-    out.append(f"Explanation: at >= {SOFT_GOAL_DOFS:,} DOF the run time is dominated by the sparse "
-               f"factorization ({largest[0]}, ccx-rs 1 thread: {phase} {100 * share:.0f}% of the run). "
-               "ccx-rs factors with faer's supernodal Cholesky after a nested-dissection ordering by "
-               "recursive coordinate bisection (src/ordering.rs; it replaced AMD, which needed 5x the "
-               "factorization work on C3D20R at 100k DOF); ccx 2.24 uses SPOOLES. Assembly, ordering "
-               "and stress recovery are a few percent each. With 10 threads the factorization "
-               "parallelises in both solvers, while ccx-rs assembly and recovery are still "
-               "sequential: that is the main remaining hotspot. At <= 10k DOF ccx-rs gains nothing "
-               "from 10 threads.")
+    out.append(
+        f"Explanation: at >= {SOFT_GOAL_DOFS:,} DOF the run time is dominated by the sparse "
+        f"factorization ({largest[0]}, ccx-rs 1 thread: {phase} {100 * share:.0f}% of the run). "
+        "ccx-rs factors with faer's supernodal Cholesky after a nested-dissection ordering by "
+        "recursive coordinate bisection (src/ordering.rs; it replaced AMD, which needed 5x the "
+        "factorization work on C3D20R at 100k DOF); ccx 2.24 uses SPOOLES. Assembly, ordering "
+        "and stress recovery are a few percent each. With 10 threads the factorization "
+        "parallelises in both solvers, while ccx-rs assembly and recovery are still "
+        "sequential: that is the main remaining hotspot. At <= 10k DOF ccx-rs gains nothing "
+        "from 10 threads."
+    )
     extrapolation = factor_extrapolation(perf, 1_000_000)
     if largest[1] < 1_000_000 and extrapolation:
         kind, gigabytes, exponent = extrapolation
-        out += ["", f"1M DOF was not run: nnz(L) grows about as n^{exponent:.2f} ({kind}, two largest "
-                f"sizes), so the ccx-rs factor alone would need about {gigabytes:.0f} GB at 1M DOF; "
-                "ccx's peak RSS follows the same trend. That exceeds the memory of this machine. "
-                "`python3 bench/perf.py --sizes 1000000` runs it on a larger one."]
+        out += [
+            "",
+            f"1M DOF was not run: nnz(L) grows about as n^{exponent:.2f} ({kind}, two largest "
+            f"sizes), so the ccx-rs factor alone would need about {gigabytes:.0f} GB at 1M DOF; "
+            "ccx's peak RSS follows the same trend. That exceeds the memory of this machine. "
+            "`python3 bench/perf.py --sizes 1000000` runs it on a larger one.",
+        ]
     return out
 
 
@@ -708,14 +1002,26 @@ def entry_lines(entries):
 
 
 def differences_section(notes):
-    out = ["## CalculiX development source vs ccx 2.24", "",
-           "ccx-rs follows the development source for formulations and is judged against ccx "
-           "2.24 output. Where the two differ:", ""]
+    out = [
+        "## CalculiX development source vs ccx 2.24",
+        "",
+        "ccx-rs follows the development source for formulations and is judged against ccx "
+        "2.24 output. Where the two differ:",
+        "",
+    ]
     out += entry_lines(notes["dev_vs_2_24"])
-    out += ["", "## Deliberate behavioural differences from ccx 2.24", "",
-            table(["What", "ccx 2.24", "ccx-rs", "Why"],
-                  [[markdown(d[key]) for key in ("what", "ccx", "ccx_rs", "why")]
-                   for d in notes["differences"]])]
+    out += [
+        "",
+        "## Deliberate behavioural differences from ccx 2.24",
+        "",
+        table(
+            ["What", "ccx 2.24", "ccx-rs", "Why"],
+            [
+                [markdown(d[key]) for key in ("what", "ccx", "ccx_rs", "why")]
+                for d in notes["differences"]
+            ],
+        ),
+    ]
     return out
 
 
@@ -725,8 +1031,12 @@ def environment_section(environment, perf):
     rows = [[key, value] for key, value in environment.items()]
     rows.append(["thread counts (perf)", ", ".join(threads) + " (OMP_NUM_THREADS, both solvers)"])
     if loads:
-        rows.append(["load average during perf (1 min, at each timing)",
-                     f"{min(loads):.2f}-{max(loads):.2f}"])
+        rows.append(
+            [
+                "load average during perf (1 min, at each timing)",
+                f"{min(loads):.2f}-{max(loads):.2f}",
+            ]
+        )
     rows.append(["report date", datetime.now(timezone.utc).isoformat(timespec="seconds")])
     return ["## Environment", "", table(["item", "value"], rows)]
 
@@ -738,15 +1048,18 @@ def headline(summary, suite, classification, perf):
     worst = max((float(s["max_gate_ratio"]) for s in summary), default=0.0)
     passing = sum(1 for r in suite if r["status"] == "pass")
     agree = sum(1 for s in summary if truthy(s["outputs_agree"]))
-    return ["## Summary", "",
-            f"- Accuracy: {len(summary)} benchmark series, {len(summary) - failed - waived} meet the "
-            f"rate and finest-mesh criteria, {waived} waived (documented element limitations), "
-            f"{failed} failed.",
-            f"- ccx-rs vs ccx 2.24: {agree} of {len(summary)} benchmark series within the gate on "
-            f"every level (max gate ratio {worst:.3g}).",
-            f"- Test suite: {counts.get('decks', 0)} decks, {counts.get('in-scope', 0)} in scope and "
-            f"compared, {passing} passing, {counts.get('excluded', 0)} excluded, "
-            f"{counts.get('unsupported', 0)} unsupported."]
+    return [
+        "## Summary",
+        "",
+        f"- Accuracy: {len(summary)} benchmark series, {len(summary) - failed - waived} meet the "
+        f"rate and finest-mesh criteria, {waived} waived (documented element limitations), "
+        f"{failed} failed.",
+        f"- ccx-rs vs ccx 2.24: {agree} of {len(summary)} benchmark series within the gate on "
+        f"every level (max gate ratio {worst:.3g}).",
+        f"- Test suite: {counts.get('decks', 0)} decks, {counts.get('in-scope', 0)} in scope and "
+        f"compared, {passing} passing, {counts.get('excluded', 0)} excluded, "
+        f"{counts.get('unsupported', 0)} unsupported.",
+    ]
 
 
 def build_report(results, suite_dir, report, environment, notes):
@@ -759,9 +1072,13 @@ def build_report(results, suite_dir, report, environment, notes):
     plots.mkdir(parents=True, exist_ok=True)
     performance = performance_section(perf, plots)
     soft_goal = soft_goal_section(perf)
-    lines = ["# ccx-rs v1 benchmark report", "",
-             "Generated by `python3 bench/report.py` from the CSVs in bench/results (raw data). "
-             "Re-measure with `--rerun all` (see the script header).", ""]
+    lines = [
+        "# ccx-rs v1 benchmark report",
+        "",
+        "Generated by `python3 bench/report.py` from the CSVs in bench/results (raw data). "
+        "Re-measure with `--rerun all` (see the script header).",
+        "",
+    ]
     lines += headline(summary, suite, classification, perf)
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
     lines += environment_section(environment, perf) + [""]

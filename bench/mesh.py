@@ -8,25 +8,66 @@ neighbouring cells share nodes without a lookup. An optional `mapping(xyz) -> xy
 block into another shape (it must preserve orientation); midside nodes are mapped too, so
 quadratic edges follow the mapped geometry.
 """
+
 import itertools
 from dataclasses import dataclass, field
 
-HEX_CORNERS = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
-HEX20_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
-               (0, 4), (1, 5), (2, 6), (3, 7)]
+HEX_CORNERS = [
+    (0, 0, 0),
+    (1, 0, 0),
+    (1, 1, 0),
+    (0, 1, 0),
+    (0, 0, 1),
+    (1, 0, 1),
+    (1, 1, 1),
+    (0, 1, 1),
+]
+HEX20_EDGES = [
+    (0, 1),
+    (1, 2),
+    (2, 3),
+    (3, 0),
+    (4, 5),
+    (5, 6),
+    (6, 7),
+    (7, 4),
+    (0, 4),
+    (1, 5),
+    (2, 6),
+    (3, 7),
+]
 TET10_EDGES = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
 WEDGE15_EDGES = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)]
 
 # Faces in ccx numbering (S1..Sn), 0-based local nodes: corners in cyclic order, then the
 # midside nodes of edges (c1,c2), (c2,c3), ... Copied from ifaceq/ifacet/ifacew.
-HEX_FACES = [[3, 2, 1, 0, 10, 9, 8, 11], [4, 5, 6, 7, 12, 13, 14, 15], [0, 1, 5, 4, 8, 17, 12, 16],
-             [1, 2, 6, 5, 9, 18, 13, 17], [2, 3, 7, 6, 10, 19, 14, 18], [3, 0, 4, 7, 11, 16, 15, 19]]
+HEX_FACES = [
+    [3, 2, 1, 0, 10, 9, 8, 11],
+    [4, 5, 6, 7, 12, 13, 14, 15],
+    [0, 1, 5, 4, 8, 17, 12, 16],
+    [1, 2, 6, 5, 9, 18, 13, 17],
+    [2, 3, 7, 6, 10, 19, 14, 18],
+    [3, 0, 4, 7, 11, 16, 15, 19],
+]
 TET_FACES = [[0, 2, 1, 6, 5, 4], [0, 1, 3, 4, 8, 7], [1, 2, 3, 5, 9, 8], [0, 3, 2, 7, 9, 6]]
-WEDGE_FACES = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11], [0, 1, 4, 3, 6, 13, 9, 12],
-               [1, 2, 5, 4, 7, 14, 10, 13], [3, 5, 2, 0, 11, 14, 8, 12]]
+WEDGE_FACES = [
+    [0, 2, 1, 8, 7, 6],
+    [3, 4, 5, 9, 10, 11],
+    [0, 1, 4, 3, 6, 13, 9, 12],
+    [1, 2, 5, 4, 7, 14, 10, 13],
+    [3, 5, 2, 0, 11, 14, 8, 12],
+]
 
-FAMILY = {"C3D8": "hex", "C3D8R": "hex", "C3D20": "hex", "C3D20R": "hex",
-          "C3D4": "tet", "C3D10": "tet", "C3D6": "wedge", "C3D15": "wedge"}
+FAMILY = {
+    "C3D8": "hex",
+    "C3D8R": "hex",
+    "C3D20": "hex",
+    "C3D20R": "hex",
+    "C3D4": "tet",
+    "C3D10": "tet",
+    "C3D6": "wedge",
+    "C3D15": "wedge",
+}
 QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15"}
 ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
 
@@ -52,8 +93,9 @@ class Mesh:
         return [n for n, xyz in self.nodes.items() if predicate(*xyz)]
 
     def node_at(self, point, tol=1e-9):
-        hits = [n for n, xyz in self.nodes.items()
-                if all(abs(a - b) <= tol for a, b in zip(xyz, point))]
+        hits = [
+            n for n, xyz in self.nodes.items() if all(abs(a - b) <= tol for a, b in zip(xyz, point))
+        ]
         if len(hits) != 1:
             raise ValueError(f"expected one node at {point}, found {len(hits)}")
         return hits[0]
@@ -79,13 +121,13 @@ class Mesh:
             fields = [e] + nodes
             for start in range(0, len(fields), 16):
                 tail = "," if start + 16 < len(fields) else ""
-                lines.append(",".join(map(str, fields[start:start + 16])) + tail)
+                lines.append(",".join(map(str, fields[start : start + 16])) + tail)
         return lines
 
 
 def id_lines(ids, per_line=16):
     ids = list(ids)
-    return [",".join(map(str, ids[s:s + per_line])) for s in range(0, len(ids), per_line)]
+    return [",".join(map(str, ids[s : s + per_line])) for s in range(0, len(ids), per_line)]
 
 
 def block(kind, divisions, size, origin=(0.0, 0.0, 0.0), mapping=None):
@@ -115,8 +157,11 @@ def block(kind, divisions, size, origin=(0.0, 0.0, 0.0), mapping=None):
 
 def _signed_volume(p):
     a, b, c = ([p[m][d] - p[0][d] for d in range(3)] for m in (1, 2, 3))
-    return (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-            + a[2] * (b[0] * c[1] - b[1] * c[0]))
+    return (
+        a[0] * (b[1] * c[2] - b[2] * c[1])
+        - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+    )
 
 
 def _kuhn_tets():

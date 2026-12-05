@@ -106,7 +106,9 @@ def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / name
         shutil.copytree(job_dir, work)
-        result = subprocess.run([ccx, "-i", name], cwd=work, env=env, capture_output=True, text=True)
+        result = subprocess.run(
+            [ccx, "-i", name], cwd=work, env=env, capture_output=True, text=True
+        )
         if result.returncode != 0:
             return f"ccx 2.24 fails (exit {result.returncode})"
         for suffix in (".dat", ".frd"):

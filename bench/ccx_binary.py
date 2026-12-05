@@ -1,4 +1,5 @@
 """The reference CalculiX binary, shared by the bench harnesses and scripts/."""
+
 import re
 import subprocess
 from pathlib import Path

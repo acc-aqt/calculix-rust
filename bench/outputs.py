@@ -2,6 +2,7 @@
 per block, max|a-b| <= 1e-6*max|b| + 1e-12, plus structural equality (same blocks, same rows).
 .frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
 (same rule as tests/common/frd.rs)."""
+
 import math
 import re
 from dataclasses import dataclass, field
@@ -27,7 +28,12 @@ def read_dat(path):
         tokens = text.split()
         # *EL PRINT in an orientation system appends the orientation name (a20).
         label = ()
-        if blocks and len(tokens) > 2 and re.fullmatch(r"\d+", tokens[0]) and not _is_number(tokens[-1]):
+        if (
+            blocks
+            and len(tokens) > 2
+            and re.fullmatch(r"\d+", tokens[0])
+            and not _is_number(tokens[-1])
+        ):
             label, tokens = (tokens[-1],), tokens[:-1]
         try:
             values = [float(t) for t in tokens]
@@ -36,8 +42,10 @@ def read_dat(path):
             continue
         block = blocks[-1]
         if re.fullmatch(r"\d+", tokens[0]) and len(tokens) > 1:
-            block.ids.append(tuple(int(t) for t in tokens[:_id_columns(block.title, tokens)]) + label)
-            values = values[len(block.ids[-1]) - len(label):]
+            block.ids.append(
+                tuple(int(t) for t in tokens[: _id_columns(block.title, tokens)]) + label
+            )
+            values = values[len(block.ids[-1]) - len(label) :]
         else:
             block.ids.append(())
         block.rows.append(values)
@@ -55,7 +63,11 @@ def _is_number(token):
 
 def _id_columns(title, tokens):
     # element blocks print "element ip value..." ; node blocks "node value..."
-    if title.startswith(("stresses", "strains")) and len(tokens) > 2 and re.fullmatch(r"\d+", tokens[1]):
+    if (
+        title.startswith(("stresses", "strains"))
+        and len(tokens) > 2
+        and re.fullmatch(r"\d+", tokens[1])
+    ):
         return 2
     return 1
 
@@ -71,7 +83,7 @@ def read_frd(path):
             blocks.append(block)
         elif line.startswith(" -1") and block is not None:
             block.ids.append((int(line[3:13]),))
-            fields = [line[i:i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
+            fields = [line[i : i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
             block.rows.append([float(f) for f in fields])
             block.last_digit.append([_ulp(f) for f in fields])
         elif line.startswith(" -3"):

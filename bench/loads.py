@@ -1,5 +1,6 @@
 """Consistent nodal forces for a traction field on mesh faces (for loads *DLOAD cannot express,
 e.g. the parabolic end shear of the Timoshenko cantilever)."""
+
 from collections import defaultdict
 
 import numpy as np
@@ -37,8 +38,16 @@ def _tri_shapes(xi, eta, n):
     l1, l2, l3 = 1 - xi - eta, xi, eta
     if n == 3:
         return np.array([l1, l2, l3]), np.array([-1.0, 1, 0]), np.array([-1.0, 0, 1])
-    N = np.array([l1 * (2 * l1 - 1), l2 * (2 * l2 - 1), l3 * (2 * l3 - 1),
-                  4 * l1 * l2, 4 * l2 * l3, 4 * l3 * l1])
+    N = np.array(
+        [
+            l1 * (2 * l1 - 1),
+            l2 * (2 * l2 - 1),
+            l3 * (2 * l3 - 1),
+            4 * l1 * l2,
+            4 * l2 * l3,
+            4 * l3 * l1,
+        ]
+    )
     dxi = np.array([1 - 4 * l1, 4 * l2 - 1, 0, 4 * (l1 - l2), 4 * l3, -4 * l3])
     deta = np.array([1 - 4 * l1, 0, 4 * l3 - 1, -4 * l2, 4 * l2, 4 * (l1 - l3)])
     return N, dxi, deta
