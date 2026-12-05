@@ -237,10 +237,15 @@ fn line_diff(old: &str, new: &str) -> String {
         .collect()
 }
 
+/// The README text before its first `## ` heading.
+fn readme_intro() -> String {
+    let readme = read("README.md");
+    readme.split("\n## ").next().unwrap().to_string()
+}
+
 #[test]
 fn intro_links_to_the_software_factory() {
-    let readme = read("README.md");
-    let intro = readme.split("\n## ").next().unwrap();
+    let intro = readme_intro();
     assert!(
         intro.contains("](AGENTS.md#software-factory)"),
         "the README intro should link to the software factory section of AGENTS.md"
@@ -254,8 +259,7 @@ fn intro_links_to_the_software_factory() {
 
 #[test]
 fn intro_says_the_project_is_not_affiliated_with_calculix() {
-    let readme = read("README.md");
-    let intro = readme.split("\n## ").next().unwrap();
+    let intro = readme_intro();
     let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         intro.contains(
