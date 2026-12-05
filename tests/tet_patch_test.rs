@@ -8,8 +8,7 @@ mod common;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-const E: f64 = 1000.0;
-const STRESS: f64 = 1.0;
+use common::patch::{PatchMesh, STRESS, assert_patch_reproduces_uniaxial_field};
 
 /// ccx `ifacet` corner nodes (0-based) of the four tet faces.
 const TET_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
@@ -52,14 +51,9 @@ fn signed_volume(c: [[f64; 3]; 4]) -> f64 {
         + a[2] * (b[0] * e[1] - b[1] * e[0])
 }
 
-struct Mesh {
-    coords: BTreeMap<usize, [f64; 3]>,
-    elements: Vec<Vec<usize>>,
-}
-
 /// Kuhn split of every cell; with `quadratic`, straight-edged C3D10 with midside nodes at
 /// the edge midpoints (shared between neighbours).
-fn tet_mesh(quadratic: bool) -> Mesh {
+fn tet_mesh(quadratic: bool) -> PatchMesh {
     let mut coords = grid_coordinates();
     let mut midside: HashMap<(usize, usize), usize> = HashMap::new();
     let mut elements = Vec::new();
@@ -102,132 +96,52 @@ fn tet_mesh(quadratic: bool) -> Mesh {
             }
         }
     }
-    Mesh { coords, elements }
-}
-
-fn nset(deck: &mut String, name: &str, coords: &BTreeMap<usize, [f64; 3]>, axis: usize) {
-    let ids: Vec<String> = coords
-        .iter()
-        .filter(|(_, x)| x[axis] == 0.0)
-        .map(|(id, _)| id.to_string())
-        .collect();
-    writeln!(deck, "*NSET,NSET={name}").unwrap();
-    for chunk in ids.chunks(8) {
-        writeln!(deck, "{}", chunk.join(",")).unwrap();
+    PatchMesh {
+        nodes: coords,
+        elements,
     }
 }
 
-fn patch_deck(kind: &str, mesh: &Mesh, nu: f64) -> String {
-    let mut deck = String::from("*NODE,NSET=NALL\n");
-    for (id, [x, y, z]) in &mesh.coords {
-        writeln!(deck, "{id},{x},{y},{z}").unwrap();
-    }
-    writeln!(deck, "*ELEMENT,TYPE={kind},ELSET=EALL").unwrap();
-    for (index, nodes) in mesh.elements.iter().enumerate() {
-        let nodes: Vec<String> = nodes.iter().map(ToString::to_string).collect();
-        writeln!(deck, "{},{}", index + 1, nodes.join(",")).unwrap();
-    }
-    nset(&mut deck, "XMIN", &mesh.coords, 0);
-    nset(&mut deck, "YMIN", &mesh.coords, 1);
-    nset(&mut deck, "ZMIN", &mesh.coords, 2);
-    write!(
-        deck,
-        "*BOUNDARY\nXMIN,1\nYMIN,2\nZMIN,3\n*MATERIAL,NAME=M\n*ELASTIC\n{E},{nu}\n\
-         *SOLID SECTION,ELSET=EALL,MATERIAL=M\n*STEP\n*STATIC\n*DLOAD\n"
-    )
-    .unwrap();
+/// A uniform tension as pressure on every element face in the plane x=1.
+fn loads(mesh: &PatchMesh) -> String {
+    let mut cards = String::from("*DLOAD\n");
     for (index, nodes) in mesh.elements.iter().enumerate() {
         for (face, corners) in TET_FACES.iter().enumerate() {
-            if corners.iter().all(|&a| mesh.coords[&nodes[a]][0] == 1.0) {
-                writeln!(deck, "{},P{},{}", index + 1, face + 1, -STRESS).unwrap();
+            if corners.iter().all(|&a| mesh.nodes[&nodes[a]][0] == 1.0) {
+                writeln!(cards, "{},P{},{}", index + 1, face + 1, -STRESS).unwrap();
             }
         }
     }
-    deck.push_str(
-        "*NODE PRINT,NSET=NALL\nU\n*NODE PRINT,NSET=XMIN,TOTALS=ONLY\nRF\n\
-         *EL PRINT,ELSET=EALL\nS,E\n*END STEP\n",
-    );
-    deck
+    cards
 }
 
-fn assert_patch_reproduces_uniaxial_field(kind: &str, nu: f64, points_per_element: usize) {
-    let mesh = tet_mesh(kind == "C3D10");
-    let run = common::run_deck("patch", &patch_deck(kind, &mesh, nu));
-    assert!(run.succeeded(), "ccx-rs failed:\n{}", run.stderr);
-    let dat = run.dat();
-
-    let strain = STRESS / E;
-    let displacements = dat.block(0, "displacements (vx,vy,vz)", "NALL");
-    assert_eq!(displacements.rows.len(), mesh.coords.len());
-    for row in &displacements.rows {
-        let [x, y, z] = mesh.coords[&(row.ids[0] as usize)];
-        let exact = [strain * x, -nu * strain * y, -nu * strain * z];
-        for (got, want) in row.values.iter().zip(exact) {
-            assert!(
-                (got - want).abs() <= 1e-10 * strain,
-                "node {}: U {:?} vs exact {exact:?}",
-                row.ids[0],
-                row.values
-            );
-        }
-    }
-
-    let total = &dat.block(0, "total force (fx,fy,fz)", "XMIN").rows[0].values;
-    for (got, want) in total.iter().zip([-STRESS, 0.0, 0.0]) {
-        assert!(
-            (got - want).abs() <= 1e-10 * STRESS,
-            "reaction total {total:?}"
-        );
-    }
-
-    let exact_stress = [STRESS, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let exact_strain = [strain, -nu * strain, -nu * strain, 0.0, 0.0, 0.0];
-    for (block_kind, exact) in [
-        (
-            "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
-            exact_stress,
-        ),
-        (
-            "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
-            exact_strain,
-        ),
-    ] {
-        let block = dat.block(0, block_kind, "EALL");
-        assert_eq!(
-            block.rows.len(),
-            mesh.elements.len() * points_per_element,
-            "{block_kind}"
-        );
-        for row in &block.rows {
-            for (got, want) in row.values.iter().zip(exact) {
-                assert!(
-                    (got - want).abs() <= 1e-10 * exact[0],
-                    "{block_kind}, element {} point {}: {:?} vs exact {exact:?}",
-                    row.ids[0],
-                    row.ids[1],
-                    row.values
-                );
-            }
-        }
-    }
+fn assert_tet_patch(element_type: &str, nu: f64, points_per_element: usize) {
+    let mesh = tet_mesh(element_type == "C3D10");
+    assert_patch_reproduces_uniaxial_field(
+        element_type,
+        &mesh,
+        nu,
+        &loads(&mesh),
+        points_per_element,
+    );
 }
 
 #[test]
 fn distorted_c3d4_patch_reproduces_uniaxial_strain_without_poisson_coupling() {
-    assert_patch_reproduces_uniaxial_field("C3D4", 0.0, 1);
+    assert_tet_patch("C3D4", 0.0, 1);
 }
 
 #[test]
 fn distorted_c3d4_patch_reproduces_uniaxial_strain_with_poisson_contraction() {
-    assert_patch_reproduces_uniaxial_field("C3D4", 0.3, 1);
+    assert_tet_patch("C3D4", 0.3, 1);
 }
 
 #[test]
 fn distorted_c3d10_patch_reproduces_uniaxial_strain_without_poisson_coupling() {
-    assert_patch_reproduces_uniaxial_field("C3D10", 0.0, 4);
+    assert_tet_patch("C3D10", 0.0, 4);
 }
 
 #[test]
 fn distorted_c3d10_patch_reproduces_uniaxial_strain_with_poisson_contraction() {
-    assert_patch_reproduces_uniaxial_field("C3D10", 0.3, 4);
+    assert_tet_patch("C3D10", 0.3, 4);
 }
