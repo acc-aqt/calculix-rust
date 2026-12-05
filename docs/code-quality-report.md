@@ -101,8 +101,9 @@ results, and so must be checked against `tests/ccx_reference.rs` (63 decks again
 
 ## Not covered
 
-- **The codebase-design skill.** The issue asked for this survey to run it. The skill is not in
-  `.agents/skills/`, although `.agents/skills/tdd/SKILL.md:26` tells agents to call it. It was
-  not added here.
+- **The codebase-design skill.** The issue asked for this survey to run it, but at `4189d41` the
+  skill was not in `.agents/skills/`, although `.agents/skills/tdd/SKILL.md:26` tells agents to
+  call it. It has since been added at `.agents/skills/codebase-design/`, so a follow-up
+  architecture pass can use its vocabulary on these findings.
 - **Pedantic lints.** A trial run of `clippy::pedantic` gave about 87 hits, mostly missing doc
   backticks and numeric casts. None are turned on.
