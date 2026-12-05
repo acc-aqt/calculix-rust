@@ -46,7 +46,7 @@ impl Notes {
         );
         // Rendered only by bench/report.py; checked here so a typo fails `cargo test`.
         for report_only in ["tolerance_decisions", "dev_vs_2_24"] {
-            entries(&table, report_only, |entry| {
+            entries(&table, report_only, &["render", "title", "text"], |entry| {
                 render(entry);
                 string(entry, "title");
                 string(entry, "text");
@@ -58,13 +58,18 @@ impl Notes {
                 .iter()
                 .map(|(name, entry)| (name.clone(), item_note(name, entry)))
                 .collect(),
-            differences: entries(&table, "differences", |e| Difference {
-                render: render(e),
-                what: string(e, "what"),
-                ccx: string(e, "ccx"),
-                ccx_rs: string(e, "ccx_rs"),
-                why: string(e, "why"),
-            }),
+            differences: entries(
+                &table,
+                "differences",
+                &["render", "what", "ccx", "ccx_rs", "why"],
+                |e| Difference {
+                    render: render(e),
+                    what: string(e, "what"),
+                    ccx: string(e, "ccx"),
+                    ccx_rs: string(e, "ccx_rs"),
+                    why: string(e, "why"),
+                },
+            ),
         }
     }
 }
@@ -83,7 +88,13 @@ fn item_note(name: &str, entry: &toml::Value) -> ItemNote {
     }
 }
 
-fn entries<T>(table: &toml::Table, name: &str, read: impl Fn(&toml::Table) -> T) -> Vec<T> {
+/// The array of tables `name`, each checked to have only `fields` and passed to `read`.
+fn entries<T>(
+    table: &toml::Table,
+    name: &str,
+    fields: &[&str],
+    read: impl Fn(&toml::Table) -> T,
+) -> Vec<T> {
     let array = table[name]
         .as_array()
         .unwrap_or_else(|| panic!("{PATH}: `{name}` must be an array of tables"));
@@ -91,10 +102,6 @@ fn entries<T>(table: &toml::Table, name: &str, read: impl Fn(&toml::Table) -> T)
         .iter()
         .map(|entry| entry.as_table().expect("array of tables"))
         .map(|entry| {
-            let fields = match name {
-                "differences" => &["render", "what", "ccx", "ccx_rs", "why"][..],
-                _ => &["render", "title", "text"][..],
-            };
             check_keys(entry, name, fields);
             read(entry)
         })
