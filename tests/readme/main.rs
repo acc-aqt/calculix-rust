@@ -1,0 +1,131 @@
+//! The README's generated migration-status region must match what the library and the
+//! checked-in data files produce. `UPDATE_README=1` rewrites the region instead of failing;
+//! `CCX_SOURCE=<CalculiX checkout>` first refreshes docs/ccx-inventory.toml and docs/ccx-decks.toml
+//! from the manual, the keyword parser and the test decks of that checkout.
+
+mod decks;
+mod inventory;
+mod refresh;
+mod render;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+const BEGIN: &str = "<!-- BEGIN GENERATED: migration status (tests/readme) -->";
+const END: &str = "<!-- END GENERATED: migration status -->";
+const REGENERATE: &str = "UPDATE_README=1 cargo test --release --test readme";
+
+pub fn repo_path(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
+}
+
+pub fn read(relative: &str) -> String {
+    std::fs::read_to_string(repo_path(relative))
+        .unwrap_or_else(|e| panic!("cannot read {relative}: {e}"))
+}
+
+pub fn write(relative: &str, contents: &str) {
+    std::fs::write(repo_path(relative), contents)
+        .unwrap_or_else(|e| panic!("cannot write {relative}: {e}"));
+}
+
+/// The inputs of the generated region, refreshed from `CCX_SOURCE` first when it is set.
+fn inputs() -> &'static render::Inputs {
+    static INPUTS: OnceLock<render::Inputs> = OnceLock::new();
+    INPUTS.get_or_init(|| {
+        if let Some(source) = std::env::var_os("CCX_SOURCE") {
+            refresh::refresh(Path::new(&source));
+        }
+        render::Inputs::load()
+    })
+}
+
+#[test]
+fn readme_status_region_is_up_to_date() {
+    let region = render::region(inputs());
+    let readme = read("README.md");
+    let (before, current, after) = split_region(&readme);
+    if current == region {
+        return;
+    }
+    if std::env::var_os("UPDATE_README").is_some() {
+        write("README.md", &format!("{before}{region}{after}"));
+        return;
+    }
+    panic!(
+        "README.md's migration status is out of date (- README, + generated):\n{}\nRegenerate with: {REGENERATE}",
+        line_diff(current, &region)
+    );
+}
+
+#[test]
+fn deck_summary_covers_every_classified_deck() {
+    let inputs = inputs();
+    let summarised: BTreeSet<&str> = inputs.decks.iter().map(|d| d.name.as_str()).collect();
+    let classified: BTreeSet<&str> = inputs
+        .classification
+        .decks
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        summarised == classified,
+        "docs/ccx-decks.toml and tests/suite/classification.txt name different decks \
+         (only summarised: {:?}, only classified: {:?}); refresh with \
+         CCX_SOURCE=<CalculiX checkout> {REGENERATE}",
+        summarised.difference(&classified).collect::<Vec<_>>(),
+        classified.difference(&summarised).collect::<Vec<_>>(),
+    );
+}
+
+/// Splits README.md into the text before the region, the region (markers included) and the rest.
+fn split_region(readme: &str) -> (&str, &str, &str) {
+    let missing = || panic!("README.md must contain the lines\n{BEGIN}\n{END}");
+    let start = readme.find(BEGIN).unwrap_or_else(missing);
+    let end = readme[start..].find(END).unwrap_or_else(missing) + start + END.len();
+    (&readme[..start], &readme[start..end], &readme[end..])
+}
+
+/// Wraps the generated body in the region markers.
+pub fn wrap_region(body: &str) -> String {
+    format!("{BEGIN}\n{body}{END}")
+}
+
+/// Changed lines between `old` and `new` (longest common subsequence), with one line of context.
+fn line_diff(old: &str, new: &str) -> String {
+    let old: Vec<&str> = old.lines().collect();
+    let new: Vec<&str> = new.lines().collect();
+    let mut common = vec![vec![0usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            common[i][j] = if old[i] == new[j] {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let mut lines = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            lines.push((' ', old[i]));
+            i += 1;
+            j += 1;
+        } else if j < new.len() && (i == old.len() || common[i][j + 1] >= common[i + 1][j]) {
+            lines.push(('+', new[j]));
+            j += 1;
+        } else {
+            lines.push(('-', old[i]));
+            i += 1;
+        }
+    }
+    let changed = |k: usize| lines.get(k).is_some_and(|(mark, _)| *mark != ' ');
+    lines
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| changed(k) || (k > 0 && changed(k - 1)) || changed(k + 1))
+        .map(|(_, (mark, line))| format!("{mark} {line}\n"))
+        .collect()
+}
