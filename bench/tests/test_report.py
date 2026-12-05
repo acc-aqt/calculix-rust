@@ -40,6 +40,31 @@ delta\tunsupported\tunsupported keyword *FREQUENCY
 eps\tunsupported\tunsupported keyword *FREQUENCY
 zeta\tunsupported\tunsupported keyword *TIE
 """
+NOTES = """
+[[differences]]
+render = ["readme", "report"]
+what = "*SHARED card"
+ccx = "Warns and skips it."
+ccx_rs = "Stops with an error."
+why = "A skipped card | changes the model."
+
+[[differences]]
+render = ["readme"]
+what = "README-only difference"
+ccx = "x"
+ccx_rs = "y"
+why = "z"
+
+[[tolerance_decisions]]
+render = ["report"]
+title = "Fixture gate rule"
+text = "Adds one fixture unit to the allowed difference."
+
+[[dev_vs_2_24]]
+render = ["report"]
+title = "Fixture header"
+text = "The development source writes *DEV; 2.24 writes 2.24."
+"""
 SUITE = [{"deck": "alpha", "status": "pass", "gate_ratio": 0.004, "seconds": 0.1},
          {"deck": "beta", "status": "pass", "gate_ratio": 0.25, "seconds": 0.2}]
 
@@ -89,6 +114,7 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0):
     write_csv(results / "perf.csv", perf_rows(ccx_rs_100k_1t))
     write_csv(results / "suite.csv", SUITE)
     (suite / "classification.txt").write_text(CLASSIFICATION)
+    (tmp_path / "notes.toml").write_text(NOTES)
     return results, suite
 
 
@@ -96,7 +122,8 @@ def generate(tmp_path, **kwargs):
     results, suite = make_results(tmp_path, **kwargs)
     report = tmp_path / "REPORT.md"
     subprocess.run([sys.executable, str(BENCH / "report.py"), "--results", str(results),
-                    "--suite-dir", str(suite), "--report", str(report)],
+                    "--suite-dir", str(suite), "--report", str(report),
+                    "--notes", str(tmp_path / "notes.toml")],
                    check=True, capture_output=True, text=True)
     return report.read_text(), report.parent
 
@@ -164,6 +191,19 @@ def test_accuracy_delta_plot_is_linked_from_the_agreement_section(tmp_path):
     agreement = text.split("## Agreement between ccx-rs and ccx 2.24")[1].split("\n## ")[0]
     assert "](plots/accuracy_delta.png)" in agreement
     assert (folder / "plots/accuracy_delta.png").read_bytes()[:4] == b"\x89PNG"
+
+
+def section(text, heading):
+    return text.split(f"## {heading}")[1].split("\n## ")[0]
+
+
+def test_deliberate_differences_are_the_report_tagged_entries_of_the_notes_file(tmp_path):
+    text, _ = generate(tmp_path)
+    differences = section(text, "Deliberate behavioural differences from ccx 2.24")
+    assert "| What | ccx 2.24 | ccx-rs | Why |" in differences
+    assert ("| \\*SHARED card | Warns and skips it. | Stops with an error. | "
+            "A skipped card \\| changes the model. |") in differences
+    assert "README-only difference" not in text
 
 
 def test_report_documents_gate_decisions_dev_differences_and_perf_scope(tmp_path):
