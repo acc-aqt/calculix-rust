@@ -16,7 +16,7 @@
 
 [items."*AMPLITUDE"]
 partial = true
-note = "Tabular (time, amplitude) pairs, with or without TIME=TOTAL TIME. No USER, SHIFTX, SHIFTY or VALUE=RELATIVE."
+note = "Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE."
 
 [items."*BOUNDARY"]
 partial = true
@@ -64,7 +64,7 @@ note = "Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME 
 
 [items."*ORIENTATION"]
 partial = true
-note = "Rectangular systems (SYSTEM=R) with an optional extra rotation. No SYSTEM=C."
+note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation. No SYSTEM=C, other DEFINITION or distributions."
 
 [items."*STATIC"]
 partial = true

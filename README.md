@@ -146,7 +146,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
-| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs, with or without TIME=TOTAL TIME. No USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
+| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
 | `*ASSEMBLY` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 0 | — |
 | `*BASE MOTION` | Not supported |  | 2 | 0 |
 | `*BEAM SECTION` | Not supported |  | 35 | 0 |
@@ -257,7 +257,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*NORMAL` | Not supported |  | 1 | 0 |
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
-| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) with an optional extra rotation. No SYSTEM=C. | 21 | — |
+| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation. No SYSTEM=C, other DEFINITION or distributions. | 21 | — |
 | `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
