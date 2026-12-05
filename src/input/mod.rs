@@ -1,5 +1,5 @@
 //! Turns a deck into a typed `Deck`. Every keyword, parameter or element type not handled
-//! here is a hard error naming it and its line, except the whitelist in `is_ignored`.
+//! here is a hard error naming it and its line; `KEYWORDS` lists what is handled or skipped.
 //! Keyword and parameter names match exactly (blank-stripped, uppercase), not by ccx's
 //! prefix rule, so e.g. `*STATICXYZ` is an error rather than `*STATIC`.
 
@@ -41,76 +41,151 @@ pub fn read_deck(path: &str) -> Result<Deck> {
             }
             _ => {}
         }
-        if is_ignored(&card) {
-            continue;
+        if let Some(keyword) = ordered_keyword(&card)? {
+            cards.push((keyword, card));
         }
-        if processing_category(&card.keyword).is_none() {
-            return Err(card.error(format!("unsupported keyword {}", card.keyword)));
-        }
-        cards.push(card);
     }
-    // ccx (keystart.f) processes cards by category, keeping file order within a category.
-    cards.sort_by_key(|card| processing_category(&card.keyword));
+    cards.sort_by_key(|(keyword, _)| keyword.order());
     let mut reader = DeckReader::default();
-    for card in &cards {
-        reader.read(card)?;
+    for (keyword, card) in &cards {
+        let read = keyword.read.expect("ordered keywords have a reader");
+        read(&mut reader, card)?;
     }
     let mut deck = reader.finish()?;
     deck.heading = heading;
     Ok(deck)
 }
 
-/// Keywords skipped with their data lines because they cannot affect a v1 analysis: ccx
-/// ignores them or uses them only for features (heat transfer, dynamics, fluids,
-/// electromagnetics, restart files, nonlinear increment control) whose activating keywords
-/// are themselves unsupported.
-fn is_ignored(card: &Card) -> bool {
-    match card.keyword.as_str() {
-        "*"
-        | "*PART"
-        | "*ENDPART"
-        | "*ASSEMBLY"
-        | "*ENDASSEMBLY"
-        | "*INSTANCE"
-        | "*ENDINSTANCE"
-        | "*MEMBRANE"
-        | "*OUTPUT"
-        | "*EXPANSION"
-        | "*CONDUCTIVITY"
-        | "*SPECIFICHEAT"
-        | "*PHYSICALCONSTANTS"
-        | "*DAMPING"
-        | "*FLUIDCONSTANTS"
-        | "*SPECIFICGASCONSTANT"
-        | "*ELECTRICALCONDUCTIVITY"
-        | "*MAGNETICPERMEABILITY"
-        | "*CONTROLS" => true,
-        "*RESTART" => {
-            card.params.iter().any(|p| p.name == "WRITE")
-                && !card.params.iter().any(|p| p.name == "READ")
+/// How the reader treats a keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handling {
+    /// Read in ccx's processing order: cards are processed by ascending order value (keystart.f:
+    /// NODE, ELEMENT, NSET, ELSET, SURFACE, TRANSFORM, MATERIAL, ORIENTATION, ..., AMPLITUDE,
+    /// ..., then the rest in file order), keeping file order within one value. Gaps leave room
+    /// for categories ccx-rs does not support yet.
+    Ordered(u8),
+    /// Handled while reading the file, before ordering (`*HEADING`, `*INCLUDE`).
+    BeforeOrdering,
+    /// Skipped with its data lines because it cannot affect a supported analysis: ccx ignores
+    /// it or uses it only for features (heat transfer, dynamics, fluids, electromagnetics,
+    /// restart files, nonlinear increment control) whose activating keywords are themselves
+    /// unsupported. `*RESTART` is skipped only with WRITE and without READ.
+    Skipped,
+}
+
+type ReadFn = fn(&mut DeckReader, &Card) -> Result<()>;
+
+/// A keyword ccx-rs accepts; every keyword not in `KEYWORDS` is a hard error.
+pub struct Keyword {
+    /// Blank-stripped uppercase name, e.g. `*SOLIDSECTION`.
+    pub name: &'static str,
+    pub handling: Handling,
+    read: Option<ReadFn>,
+}
+
+impl Keyword {
+    const fn ordered(name: &'static str, order: u8, read: ReadFn) -> Self {
+        Keyword {
+            name,
+            handling: Handling::Ordered(order),
+            read: Some(read),
         }
-        _ => false,
+    }
+
+    const fn before_ordering(name: &'static str) -> Self {
+        Keyword {
+            name,
+            handling: Handling::BeforeOrdering,
+            read: None,
+        }
+    }
+
+    const fn skipped(name: &'static str) -> Self {
+        Keyword {
+            name,
+            handling: Handling::Skipped,
+            read: None,
+        }
+    }
+
+    fn order(&self) -> u8 {
+        match self.handling {
+            Handling::Ordered(order) => order,
+            _ => unreachable!("{} is not read in processing order", self.name),
+        }
     }
 }
 
-/// Processing order of ccx's calinput (keystart.f: NODE, ELEMENT, NSET, ELSET, SURFACE,
-/// TRANSFORM, MATERIAL, ORIENTATION, ..., AMPLITUDE, ..., then the rest in file order);
-/// `None` for keywords ccx-rs does not support. Gaps leave room for those categories.
-fn processing_category(keyword: &str) -> Option<u8> {
-    match keyword {
-        "*NODE" => Some(0),
-        "*ELEMENT" => Some(10),
-        "*NSET" => Some(20),
-        "*ELSET" => Some(30),
-        "*SURFACE" => Some(40),
-        "*TRANSFORM" => Some(50),
-        "*MATERIAL" | "*ELASTIC" | "*DENSITY" => Some(60),
-        "*ORIENTATION" => Some(70),
-        "*AMPLITUDE" => Some(80),
-        "*SOLIDSECTION" | "*BOUNDARY" | "*EQUATION" | "*STEP" | "*STATIC" | "*CLOAD" | "*DLOAD"
-        | "*NODEPRINT" | "*ELPRINT" | "*NODEFILE" | "*ELFILE" | "*ENDSTEP" => Some(100),
-        _ => None,
+/// Every keyword ccx-rs handles or skips. It drives both the processing order and the
+/// reader dispatch.
+pub const KEYWORDS: &[Keyword] = &[
+    Keyword::ordered("*NODE", 0, DeckReader::read_nodes),
+    Keyword::ordered("*ELEMENT", 10, DeckReader::read_elements),
+    Keyword::ordered("*NSET", 20, |r, card| r.read_set(card, SetKind::Node)),
+    Keyword::ordered("*ELSET", 30, |r, card| r.read_set(card, SetKind::Element)),
+    Keyword::ordered("*SURFACE", 40, DeckReader::read_surface),
+    Keyword::ordered("*TRANSFORM", 50, DeckReader::read_transform),
+    Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
+    Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
+    Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
+    Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
+    Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
+    Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
+    Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
+    Keyword::ordered("*STEP", 100, DeckReader::read_step),
+    Keyword::ordered("*STATIC", 100, DeckReader::read_static),
+    Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
+    Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
+    Keyword::ordered("*NODEPRINT", 100, DeckReader::read_node_print),
+    Keyword::ordered("*ELPRINT", 100, DeckReader::read_element_print),
+    Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
+    Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
+    Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
+    Keyword::before_ordering("*HEADING"),
+    Keyword::before_ordering("*INCLUDE"),
+    Keyword::skipped("*"),
+    Keyword::skipped("*PART"),
+    Keyword::skipped("*ENDPART"),
+    Keyword::skipped("*ASSEMBLY"),
+    Keyword::skipped("*ENDASSEMBLY"),
+    Keyword::skipped("*INSTANCE"),
+    Keyword::skipped("*ENDINSTANCE"),
+    Keyword::skipped("*MEMBRANE"),
+    Keyword::skipped("*OUTPUT"),
+    Keyword::skipped("*EXPANSION"),
+    Keyword::skipped("*CONDUCTIVITY"),
+    Keyword::skipped("*SPECIFICHEAT"),
+    Keyword::skipped("*PHYSICALCONSTANTS"),
+    Keyword::skipped("*DAMPING"),
+    Keyword::skipped("*FLUIDCONSTANTS"),
+    Keyword::skipped("*SPECIFICGASCONSTANT"),
+    Keyword::skipped("*ELECTRICALCONDUCTIVITY"),
+    Keyword::skipped("*MAGNETICPERMEABILITY"),
+    Keyword::skipped("*CONTROLS"),
+    Keyword::skipped("*RESTART"),
+];
+
+/// The `KEYWORDS` entry of a card that is read in processing order; `None` if the card is
+/// skipped, and an "unsupported keyword" error if ccx-rs does not handle it.
+fn ordered_keyword(card: &Card) -> Result<Option<&'static Keyword>> {
+    let unsupported = || card.error(format!("unsupported keyword {}", card.keyword));
+    let keyword = KEYWORDS
+        .iter()
+        .find(|k| k.name == card.keyword)
+        .ok_or_else(unsupported)?;
+    match keyword.handling {
+        Handling::Ordered(_) => Ok(Some(keyword)),
+        Handling::Skipped if keyword.name == "*RESTART" && !is_restart_write_only(card) => {
+            Err(unsupported())
+        }
+        Handling::Skipped => Ok(None),
+        Handling::BeforeOrdering => unreachable!("{} is handled before ordering", keyword.name),
     }
+}
+
+fn is_restart_write_only(card: &Card) -> bool {
+    card.params.iter().any(|p| p.name == "WRITE") && !card.params.iter().any(|p| p.name == "READ")
 }
 
 #[derive(Default)]
@@ -145,35 +220,6 @@ struct OpenStep {
 }
 
 impl DeckReader {
-    fn read(&mut self, card: &Card) -> Result<()> {
-        match card.keyword.as_str() {
-            "*NODE" => self.read_nodes(card),
-            "*ELEMENT" => self.read_elements(card),
-            "*NSET" => self.read_set(card, SetKind::Node),
-            "*ELSET" => self.read_set(card, SetKind::Element),
-            "*SURFACE" => self.read_surface(card),
-            "*TRANSFORM" => self.read_transform(card),
-            "*MATERIAL" => self.read_material(card),
-            "*ELASTIC" => self.read_elastic(card),
-            "*DENSITY" => self.read_density(card),
-            "*ORIENTATION" => self.read_orientation(card),
-            "*AMPLITUDE" => self.read_amplitude(card),
-            "*SOLIDSECTION" => self.read_solid_section(card),
-            "*BOUNDARY" => self.read_boundary(card),
-            "*EQUATION" => self.read_equation(card),
-            "*STEP" => self.read_step(card),
-            "*STATIC" => self.read_static(card),
-            "*CLOAD" => self.read_cload(card),
-            "*DLOAD" => self.read_dload(card),
-            "*NODEPRINT" => self.read_node_print(card),
-            "*ELPRINT" => self.read_element_print(card),
-            "*NODEFILE" => self.read_node_file(card),
-            "*ELFILE" => self.read_element_file(card),
-            "*ENDSTEP" => self.read_end_step(card),
-            other => unreachable!("keyword {other} passed the support check"),
-        }
-    }
-
     fn finish(self) -> Result<Deck> {
         if self.open_step.is_some() {
             return Err(Error::Model("the last *STEP has no *END STEP".into()));

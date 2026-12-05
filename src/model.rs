@@ -21,18 +21,34 @@ pub enum ElementType {
 }
 
 impl ElementType {
-    pub fn from_label(label: &str) -> Option<Self> {
-        match label {
-            "C3D8" => Some(ElementType::C3D8),
-            "C3D8R" => Some(ElementType::C3D8R),
-            "C3D4" => Some(ElementType::C3D4),
-            "C3D10" => Some(ElementType::C3D10),
-            "C3D6" => Some(ElementType::C3D6),
-            "C3D15" => Some(ElementType::C3D15),
-            "C3D20" => Some(ElementType::C3D20),
-            "C3D20R" => Some(ElementType::C3D20R),
-            _ => None,
+    /// Every supported element type, by node count.
+    pub const ALL: [ElementType; 8] = [
+        ElementType::C3D4,
+        ElementType::C3D6,
+        ElementType::C3D8,
+        ElementType::C3D8R,
+        ElementType::C3D10,
+        ElementType::C3D15,
+        ElementType::C3D20,
+        ElementType::C3D20R,
+    ];
+
+    /// The `*ELEMENT, TYPE=` value.
+    pub fn label(self) -> &'static str {
+        match self {
+            ElementType::C3D8 => "C3D8",
+            ElementType::C3D8R => "C3D8R",
+            ElementType::C3D4 => "C3D4",
+            ElementType::C3D10 => "C3D10",
+            ElementType::C3D6 => "C3D6",
+            ElementType::C3D15 => "C3D15",
+            ElementType::C3D20 => "C3D20",
+            ElementType::C3D20R => "C3D20R",
         }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.label() == label)
     }
 
     pub fn node_count(self) -> usize {

@@ -22,6 +22,8 @@ mod timing;
 use std::time::Instant;
 
 pub use error::{Error, Result};
+pub use input::{Handling, KEYWORDS, Keyword};
+pub use model::ElementType;
 use solver::FaerCholesky;
 use timing::{PhaseTimes, timed};
 
