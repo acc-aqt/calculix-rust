@@ -295,14 +295,15 @@ pub struct FileRequests {
     pub stress_error: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
     pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
-    /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements`, value to be filled in):
-    /// held at the displacement at the end of the given step (1-based; 0: zero).
+    /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements` with value 0, resolved
+    /// during analysis): held at the displacement at the end of the given step (1-based;
+    /// 0: zero).
     pub fixed_displacements: BTreeMap<(NodeId, Dof), usize>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,

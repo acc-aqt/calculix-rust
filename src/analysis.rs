@@ -7,7 +7,7 @@ use crate::constraints::{Affine, DofMap};
 use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
+use crate::model::{Deck, Dof, Elastic, Element, Model, NodeId, Step, to_global};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
@@ -28,18 +28,70 @@ pub struct IntegrationPointResult {
     pub strain: [f64; 6],
 }
 
+/// One solved step of the deck.
+pub struct StepOutcome<'a> {
+    /// 1-based step number.
+    pub number: usize,
+    /// Total time at the end of the step (sum of the step time periods so far).
+    pub total_time: f64,
+    pub step: &'a Step,
+    pub result: StepResult,
+}
+
+/// What [`analyze`] reports to its caller, step by step.
+pub enum StepEvent<'a> {
+    /// The step with this 1-based number is about to be solved.
+    Started(usize),
+    Finished(StepOutcome<'a>),
+}
+
+/// Solves the deck's steps in order, reporting each step's start and outcome to
+/// `on_event`, and adding the time per phase to `times`. Stops at the first error, from a
+/// step or from `on_event`. The deck itself is not changed.
+pub fn analyze<'a>(
+    deck: &'a Deck,
+    solver: &dyn LinearSolver,
+    times: &mut PhaseTimes,
+    mut on_event: impl FnMut(StepEvent<'a>, &mut PhaseTimes) -> Result<()>,
+) -> Result<()> {
+    let mut fixed = FixedDisplacements::default();
+    let mut total_time = 0.0;
+    for (index, step) in deck.steps.iter().enumerate() {
+        let number = index + 1;
+        on_event(StepEvent::Started(number), times)?;
+        let result = match fixed.resolve(step) {
+            Some(resolved) => solve_static_step(&deck.model, &resolved, solver, times),
+            None => solve_static_step(&deck.model, step, solver, times),
+        }?;
+        fixed.finish_step(&result.displacements);
+        total_time += step.time_period;
+        let outcome = StepOutcome {
+            number,
+            total_time,
+            step,
+            result,
+        };
+        on_event(StepEvent::Finished(outcome), times)?;
+    }
+    Ok(())
+}
+
 /// Values of `*BOUNDARY,FIXED` DOFs (ccx bounadd.f: the displacement at the end of the step
 /// before the one defining them), kept while later steps still refer to them.
 #[derive(Default)]
-pub struct FixedDisplacements {
+struct FixedDisplacements {
     finished_steps: usize,
     previous: Vec<[f64; 3]>,
     values: HashMap<((NodeId, Dof), usize), f64>,
 }
 
 impl FixedDisplacements {
-    /// Fills in the prescribed values of the step's FIXED DOFs.
-    pub fn apply(&mut self, step: &mut Step) {
+    /// A copy of the step with the values of its FIXED DOFs filled in, if it has any.
+    fn resolve(&mut self, step: &Step) -> Option<Step> {
+        if step.fixed_displacements.is_empty() {
+            return None;
+        }
+        let mut resolved = step.clone();
         let previous = &self.previous;
         for (&key, &source) in &step.fixed_displacements {
             debug_assert!(source <= self.finished_steps);
@@ -47,17 +99,18 @@ impl FixedDisplacements {
                 .values
                 .entry((key, source))
                 .or_insert_with(|| previous.get(key.0).map_or(0.0, |u| u[key.1 - 1]));
-            step.prescribed_displacements.insert(key, value);
+            resolved.prescribed_displacements.insert(key, value);
         }
+        Some(resolved)
     }
 
-    pub fn finish_step(&mut self, displacements: &[[f64; 3]]) {
+    fn finish_step(&mut self, displacements: &[[f64; 3]]) {
         self.finished_steps += 1;
         self.previous = displacements.to_vec();
     }
 }
 
-pub fn solve_static_step(
+fn solve_static_step(
     model: &Model,
     step: &Step,
     solver: &dyn LinearSolver,
@@ -296,4 +349,59 @@ fn internal_forces(model: &Model, displacements: &[[f64; 3]]) -> Result<Vec<[f64
         );
     }
     Ok(forces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input;
+    use crate::solver::FaerCholesky;
+
+    /// (step number, total time, displacements) of every step of a deck in tests/decks.
+    fn analyze_deck(name: &str) -> Vec<(usize, f64, Vec<[f64; 3]>)> {
+        let path = format!("{}/tests/decks/{name}.inp", env!("CARGO_MANIFEST_DIR"));
+        let deck = input::read_deck(&path).unwrap();
+        let solver = FaerCholesky::new(1);
+        let mut times = PhaseTimes::default();
+        let mut outcomes = Vec::new();
+        analyze(&deck, &solver, &mut times, |event, _| {
+            if let StepEvent::Finished(outcome) = event {
+                outcomes.push((
+                    outcome.number,
+                    outcome.total_time,
+                    outcome.result.displacements,
+                ));
+            }
+            Ok(())
+        })
+        .unwrap();
+        outcomes
+    }
+
+    #[test]
+    fn outcomes_come_in_step_order_with_total_time_at_step_end() {
+        let outcomes = analyze_deck("boundary_fixed");
+        let numbers: Vec<_> = outcomes.iter().map(|o| o.0).collect();
+        let times: Vec<_> = outcomes.iter().map(|o| o.1).collect();
+        assert_eq!(numbers, [1, 2, 3]);
+        assert_eq!(times, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn fixed_dofs_hold_the_displacement_at_the_end_of_the_step_before_their_definition() {
+        let outcomes = analyze_deck("boundary_fixed");
+        let u = |step: usize, node: usize| outcomes[step - 1].2[node];
+        // Declared in step 2: held at the step-1 values, in step 2 and still in step 3.
+        assert_eq!(u(2, 121), u(1, 121));
+        assert_eq!(u(3, 121)[..2], u(1, 121)[..2]);
+        assert_eq!(u(2, 123)[1], u(1, 123)[1]);
+        assert_eq!(u(3, 123)[1], u(1, 123)[1]);
+        // Declared in step 3: held at the step-2 value.
+        assert_eq!(u(3, 119)[0], u(2, 119)[0]);
+        // A plain *BOUNDARY in step 3 replaces FIXED on node 121, dof 3.
+        assert_eq!(u(3, 121)[2], 0.001);
+        // Declared in the model definition or step 1: zero.
+        assert_eq!(u(1, 103), [0.0; 3]);
+        assert_ne!(u(1, 121), [0.0; 3]);
+    }
 }
